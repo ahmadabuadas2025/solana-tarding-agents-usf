@@ -1,0 +1,183 @@
+/**
+ * The API client.
+ *
+ * One place that knows how to talk to the server, so a route change is a
+ * one-line edit rather than a hunt through components.
+ */
+const BASE = '/api';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new Error(body?.message ?? `Request failed with ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  status: () => request<Status>('/status'),
+  portfolio: () => request<Portfolio>('/portfolio'),
+  positions: () => request<PositionRow[]>('/portfolio/positions'),
+  agents: () => request<AgentRow[]>('/agents'),
+  tokens: () => request<TokenRow[]>('/tokens?limit=120'),
+  trades: () => request<TradeRow[]>('/trades?limit=150'),
+  tradeSummary: () => request<TradeSummary>('/trades/summary'),
+  events: (limit = 120) => request<EventRow[]>(`/events?limit=${limit}`),
+  config: () => request<ConfigResponse>('/config'),
+  lists: () => request<{ blacklist: ListEntry[]; whitelist: ListEntry[] }>('/lists'),
+
+  patchConfig: (patch: unknown) =>
+    request<{ config: TradingConfig }>('/config', { method: 'PATCH', body: JSON.stringify(patch) }),
+  setAllocations: (allocations: Allocations) =>
+    request<Portfolio>('/portfolio/allocations', { method: 'PUT', body: JSON.stringify(allocations) }),
+  setKillSwitch: (engaged: boolean) =>
+    request<{ killSwitch: boolean }>('/control/kill-switch', {
+      method: 'POST', body: JSON.stringify({ engaged }),
+    }),
+  setMode: (mode: 'paper' | 'live') =>
+    request<{ requestedMode: string; effectiveMode: string; ready: boolean; blockers: string[] }>(
+      '/control/mode', { method: 'POST', body: JSON.stringify({ mode }) },
+    ),
+  closeAll: (reason: string) =>
+    request<{ closed: number }>('/control/close-all', { method: 'POST', body: JSON.stringify({ reason }) }),
+  runAgent: (id: string) => request<{ ok: boolean; message: string }>(`/agents/${id}/run`, { method: 'POST' }),
+  fund: (amountUsd: number) =>
+    request<Portfolio>('/portfolio/fund', { method: 'POST', body: JSON.stringify({ amountUsd }) }),
+  addToList: (list: 'blacklist' | 'whitelist', tokenAddress: string, reason: string) =>
+    request<unknown>(`/lists/${list}`, { method: 'POST', body: JSON.stringify({ tokenAddress, reason }) }),
+  removeFromList: (list: 'blacklist' | 'whitelist', address: string) =>
+    request<unknown>(`/lists/${list}/${address}`, { method: 'DELETE' }),
+};
+
+export type BucketId = 'copy_trading' | 'hot_trading' | 'hidden_gems' | 'low_market_cap';
+export type Allocations = Record<BucketId, number>;
+
+export interface Status {
+  mode: 'paper' | 'live';
+  configuredMode: 'paper' | 'live';
+  liveArmed: boolean;
+  liveReady: boolean;
+  liveBlockers: string[];
+  killSwitch: boolean;
+  wallet: { configured: boolean; address: string | null; error: string | null };
+  providers: Array<{ name: string; role: string; configured: boolean; reachable: boolean | null }>;
+  tokensTracked: number;
+  scheduler: Array<{
+    name: string; enabled: boolean; running: boolean; intervalMs: number;
+    lastRunAt: number | null; nextRunAt: number | null; lastError: string | null; skippedCount: number;
+  }>;
+  version: number;
+}
+
+export interface BucketState {
+  bucket: BucketId;
+  allocationPct: number;
+  allocatedUsd: number;
+  availableUsd: number;
+  investedUsd: number;
+  unrealizedPnlUsd: number;
+  realizedPnlUsd: number;
+  openPositions: number;
+}
+
+export interface Portfolio {
+  mode: 'paper' | 'live';
+  totalValueUsd: number;
+  cashUsd: number;
+  investedUsd: number;
+  unrealizedPnlUsd: number;
+  realizedPnlUsd: number;
+  dailyPnlUsd: number;
+  drawdownPct: number;
+  openPositions: number;
+  buckets: BucketState[];
+  asOf: number;
+}
+
+export interface PositionRow {
+  id: number; bucket: BucketId; agent: string; tokenAddress: string; tokenSymbol: string;
+  quantity: number; avgEntryPriceUsd: number; costBasisUsd: number;
+  stopLossUsd: number | null; takeProfitUsd: number | null;
+  markPriceUsd: number; valueUsd: number; unrealizedPnlUsd: number; unrealizedPnlPct: number;
+  openedAt: number;
+}
+
+export interface AgentRow {
+  id: string; bucket: BucketId | null; enabled: boolean; running: boolean; intervalSec: number;
+  lastRunAt: number | null; lastDurationMs: number | null; nextRunAt: number | null;
+  lastStatus: string | null; lastError: string | null;
+  signalsGenerated: number; tokensScanned: number; rejected: number;
+  avgScore: number | null; skippedRuns: number;
+}
+
+export interface TokenRow {
+  address: string; symbol: string; name: string;
+  priceUsd: number | null; marketCapUsd: number | null; liquidityUsd: number | null;
+  volume24hUsd: number | null; priceChange24h: number | null;
+  overallScore: number | null; scoringAgent: string | null;
+  securityScore: number | null; securityVerdict: string | null; socialScore: number | null;
+  riskFlags: Array<{ code: string; severity: string; message: string }>;
+  blacklisted: boolean; whitelisted: boolean; lastSeenAt: number;
+}
+
+export interface TradeRow {
+  id: number; bucket: BucketId; agent: string; mode: string;
+  tokenSymbol: string; tokenAddress: string; side: 'buy' | 'sell';
+  quantity: number; priceUsd: number; grossUsd: number; feesUsd: number;
+  realizedPnlUsd: number; score: number | null; reason: string; executedAt: number;
+}
+
+export interface TradeSummary {
+  totalTrades: number; buys: number; sells: number;
+  closedWins: number; closedLosses: number; winRate: number | null;
+  realizedPnlUsd: number; feesUsd: number; profitFactor: number | null;
+  avgWinUsd: number | null; avgLossUsd: number | null;
+}
+
+export interface EventRow {
+  id: number; level: string; category: string; agent: string | null;
+  tokenAddress: string | null; signalId: string | null;
+  message: string; payload: Record<string, unknown> | null; createdAt: number;
+}
+
+export interface ListEntry {
+  tokenAddress: string; symbol: string; reason: string; source: string; createdAt: number;
+}
+
+export interface TradingConfig {
+  version: number;
+  mode: 'paper' | 'live';
+  portfolio: { paperStartingBalanceUsd: number; allocations: Allocations; cashBufferPct: number; markToMarketSec: number };
+  risk: Record<string, number | boolean>;
+  security: Record<string, number | boolean | string>;
+  execution: Record<string, number | string>;
+  agents: Record<string, Record<string, unknown>>;
+  lists: { blacklist: string[]; whitelist: string[] };
+  discovery: { maxTokensPerScan: number; searchTerms: string[]; minLiquidityUsd: number };
+}
+
+export interface ConfigResponse {
+  config: TradingConfig;
+  effectiveMode: 'paper' | 'live';
+  liveRequestedButNotArmed: boolean;
+  env: { nodeEnv: string; liveArmed: boolean; walletConfigured: boolean; providers: Record<string, boolean> };
+}
+
+export const BUCKET_LABELS: Record<BucketId, string> = {
+  copy_trading: 'Copy Trading',
+  hot_trading: 'Hot Trading',
+  hidden_gems: 'Hidden Gems',
+  low_market_cap: 'Low Market Cap',
+};
+
+export const AGENT_LABELS: Record<string, string> = {
+  copy_trade: 'Copy Trade',
+  hot_trade: 'Hot Trade',
+  hidden_gem: 'Hidden Gem',
+  small_market_cap: 'Small Market Cap',
+  social: 'Social Intelligence',
+};

@@ -1,0 +1,319 @@
+import { and, eq, sql } from 'drizzle-orm';
+import type { ConfigService } from '../config/config-service.js';
+import type { Clock } from '../core/clock.js';
+import { roundUsd } from '../core/money.js';
+import { AppError } from '../core/errors.js';
+import type { BucketId, BucketState, PortfolioState, Position } from '../core/types.js';
+import { BUCKETS, BUCKET_LABELS } from '../core/types.js';
+import type { Db } from '../db/client.js';
+import { pnlSnapshots, portfolioBuckets, positions } from '../db/schema.js';
+
+/**
+ * Portfolio Manager.
+ *
+ * The wallet is one wallet on chain. The four buckets are a logical division
+ * of it, each with its own cash, its own exposure and its own P&L, so a
+ * runaway strategy can only ever spend its own allocation.
+ *
+ * Cash is held per bucket rather than derived, because deriving it from trade
+ * history would make every sizing decision an O(all trades) query and would
+ * drift as soon as one write failed.
+ */
+export class PortfolioManager {
+  constructor(
+    private readonly db: Db,
+    private readonly config: ConfigService,
+    private readonly clock: Clock,
+  ) {}
+
+  /** Create the four buckets on first boot and fund them for paper mode. */
+  initialise(): void {
+    const cfg = this.config.get();
+    const existing = this.db.select().from(portfolioBuckets).all();
+    if (existing.length === BUCKETS.length) {
+      this.applyAllocations(cfg.portfolio.allocations);
+      return;
+    }
+    const total = cfg.portfolio.paperStartingBalanceUsd;
+    this.db.transaction((tx) => {
+      for (const bucket of BUCKETS) {
+        const pct = cfg.portfolio.allocations[bucket];
+        tx.insert(portfolioBuckets)
+          .values({
+            id: bucket,
+            label: BUCKET_LABELS[bucket],
+            allocationPct: pct,
+            cashUsd: roundUsd((total * pct) / 100),
+            realizedPnlUsd: 0,
+            updatedAt: this.clock.now(),
+          })
+          .onConflictDoNothing()
+          .run();
+      }
+    });
+  }
+
+  /**
+   * Apply new allocation percentages.
+   *
+   * Only uninvested cash is redistributed. Open positions keep their bucket,
+   * because forcibly rebalancing them would mean selling into the market on a
+   * settings change, which nobody asked for.
+   */
+  applyAllocations(allocations: Record<BucketId, number>): void {
+    const total = BUCKETS.reduce((acc, b) => acc + allocations[b], 0);
+    if (Math.abs(total - 100) > 0.01) {
+      throw new AppError(
+        `Bucket allocations must total 100%, got ${total.toFixed(2)}%`,
+        'ALLOCATION_INVALID',
+        400,
+      );
+    }
+    const rows = this.db.select().from(portfolioBuckets).all();
+    const totalCash = rows.reduce((acc, r) => acc + r.cashUsd, 0);
+    this.db.transaction((tx) => {
+      for (const bucket of BUCKETS) {
+        tx.update(portfolioBuckets)
+          .set({
+            allocationPct: allocations[bucket],
+            cashUsd: roundUsd((totalCash * allocations[bucket]) / 100),
+            updatedAt: this.clock.now(),
+          })
+          .where(eq(portfolioBuckets.id, bucket))
+          .run();
+      }
+    });
+  }
+
+  getBucketCash(bucket: BucketId): number {
+    const row = this.db.select().from(portfolioBuckets).where(eq(portfolioBuckets.id, bucket)).get();
+    return row?.cashUsd ?? 0;
+  }
+
+  /**
+   * Move cash in or out of a bucket.
+   * Throws rather than going negative: a bucket that can overdraw is a bucket
+   * that is not really a limit.
+   */
+  adjustCash(bucket: BucketId, deltaUsd: number): number {
+    const current = this.getBucketCash(bucket);
+    const next = roundUsd(current + deltaUsd);
+    if (next < -0.005) {
+      throw new AppError(
+        `${BUCKET_LABELS[bucket]} has $${current.toFixed(2)} and cannot spend $${Math.abs(deltaUsd).toFixed(2)}`,
+        'INSUFFICIENT_BUCKET_CASH',
+        400,
+        { bucket, available: current, requested: Math.abs(deltaUsd) },
+      );
+    }
+    this.db
+      .update(portfolioBuckets)
+      .set({ cashUsd: Math.max(0, next), updatedAt: this.clock.now() })
+      .where(eq(portfolioBuckets.id, bucket))
+      .run();
+    return Math.max(0, next);
+  }
+
+  recordRealizedPnl(bucket: BucketId, pnlUsd: number): void {
+    this.db
+      .update(portfolioBuckets)
+      .set({
+        realizedPnlUsd: sql`${portfolioBuckets.realizedPnlUsd} + ${pnlUsd}`,
+        updatedAt: this.clock.now(),
+      })
+      .where(eq(portfolioBuckets.id, bucket))
+      .run();
+  }
+
+  openPositions(bucket?: BucketId): Position[] {
+    const where = bucket
+      ? and(eq(positions.status, 'open'), eq(positions.bucket, bucket))
+      : eq(positions.status, 'open');
+    return this.db
+      .select()
+      .from(positions)
+      .where(where)
+      .all()
+      .map(toPosition);
+  }
+
+  /** Exposure is measured at cost, so it cannot be inflated by an unrealised gain. */
+  bucketExposureUsd(bucket: BucketId): number {
+    const rows = this.openPositions(bucket);
+    return roundUsd(rows.reduce((acc, p) => acc + p.costBasisUsd, 0));
+  }
+
+  totalExposureUsd(): number {
+    return roundUsd(this.openPositions().reduce((acc, p) => acc + p.costBasisUsd, 0));
+  }
+
+  /** Full state, with positions marked against the supplied prices. */
+  getState(marks: Map<string, number> = new Map()): PortfolioState {
+    const cfg = this.config.get();
+    const bucketRows = this.db.select().from(portfolioBuckets).all();
+    const open = this.openPositions();
+
+    const buckets: BucketState[] = [];
+    let totalCash = 0;
+    let totalInvested = 0;
+    let totalUnrealized = 0;
+    let totalRealized = 0;
+
+    for (const row of bucketRows) {
+      const bucket = row.id as BucketId;
+      const bucketPositions = open.filter((p) => p.bucket === bucket);
+      const invested = roundUsd(bucketPositions.reduce((acc, p) => acc + p.costBasisUsd, 0));
+      const unrealized = roundUsd(
+        bucketPositions.reduce((acc, p) => {
+          const mark = marks.get(p.tokenAddress);
+          if (mark == null) return acc;
+          return acc + (mark * p.quantity - p.costBasisUsd);
+        }, 0),
+      );
+      totalCash += row.cashUsd;
+      totalInvested += invested;
+      totalUnrealized += unrealized;
+      totalRealized += row.realizedPnlUsd;
+
+      buckets.push({
+        bucket,
+        allocationPct: row.allocationPct,
+        // What this bucket is entitled to overall, cash plus what it has out.
+        allocatedUsd: roundUsd(row.cashUsd + invested),
+        availableUsd: roundUsd(row.cashUsd),
+        investedUsd: invested,
+        unrealizedPnlUsd: unrealized,
+        realizedPnlUsd: roundUsd(row.realizedPnlUsd),
+        openPositions: bucketPositions.length,
+      });
+    }
+
+    const totalValue = roundUsd(totalCash + totalInvested + totalUnrealized);
+    const today = this.dayKey();
+    const daily = this.db
+      .select()
+      .from(pnlSnapshots)
+      .where(and(eq(pnlSnapshots.day, today), sql`${pnlSnapshots.bucket} IS NULL`))
+      .get();
+    const startEquity = daily?.startEquityUsd ?? totalValue;
+    const peak = Math.max(daily?.peakEquityUsd ?? totalValue, totalValue);
+
+    return {
+      mode: this.config.effectiveMode(),
+      totalValueUsd: totalValue,
+      cashUsd: roundUsd(totalCash),
+      investedUsd: roundUsd(totalInvested),
+      unrealizedPnlUsd: roundUsd(totalUnrealized),
+      realizedPnlUsd: roundUsd(totalRealized),
+      dailyPnlUsd: roundUsd(totalValue - startEquity),
+      drawdownPct: peak > 0 ? roundUsd(((peak - totalValue) / peak) * 100) : 0,
+      openPositions: open.length,
+      buckets,
+      asOf: this.clock.now(),
+    };
+  }
+
+  /**
+   * Write today's equity mark. The daily-loss limit reads the start figure, so
+   * the first call of a new UTC day is what sets the day's baseline.
+   */
+  snapshotDaily(state: PortfolioState): void {
+    const day = this.dayKey();
+    const existing = this.db
+      .select()
+      .from(pnlSnapshots)
+      .where(and(eq(pnlSnapshots.day, day), sql`${pnlSnapshots.bucket} IS NULL`))
+      .get();
+
+    if (!existing) {
+      // Carry yesterday's peak forward so drawdown is measured from the real
+      // high water mark, not from midnight.
+      const previousPeak = this.db
+        .select()
+        .from(pnlSnapshots)
+        .where(sql`${pnlSnapshots.bucket} IS NULL`)
+        .orderBy(sql`${pnlSnapshots.day} DESC`)
+        .limit(1)
+        .get();
+      this.db
+        .insert(pnlSnapshots)
+        .values({
+          day,
+          bucket: null,
+          startEquityUsd: state.totalValueUsd,
+          equityUsd: state.totalValueUsd,
+          realizedPnlUsd: state.realizedPnlUsd,
+          unrealizedPnlUsd: state.unrealizedPnlUsd,
+          peakEquityUsd: Math.max(previousPeak?.peakEquityUsd ?? 0, state.totalValueUsd),
+          updatedAt: this.clock.now(),
+        })
+        .run();
+      return;
+    }
+
+    this.db
+      .update(pnlSnapshots)
+      .set({
+        equityUsd: state.totalValueUsd,
+        realizedPnlUsd: state.realizedPnlUsd,
+        unrealizedPnlUsd: state.unrealizedPnlUsd,
+        peakEquityUsd: Math.max(existing.peakEquityUsd, state.totalValueUsd),
+        updatedAt: this.clock.now(),
+      })
+      .where(eq(pnlSnapshots.id, existing.id))
+      .run();
+  }
+
+  /** Loss so far today as a percent of the day's opening equity. */
+  dailyLossPct(state: PortfolioState): number {
+    const day = this.dayKey();
+    const row = this.db
+      .select()
+      .from(pnlSnapshots)
+      .where(and(eq(pnlSnapshots.day, day), sql`${pnlSnapshots.bucket} IS NULL`))
+      .get();
+    const start = row?.startEquityUsd ?? state.totalValueUsd;
+    if (start <= 0) return 0;
+    const change = ((state.totalValueUsd - start) / start) * 100;
+    return change < 0 ? Math.abs(change) : 0;
+  }
+
+  /** Deposit or withdraw, split across buckets by their allocations. */
+  fund(amountUsd: number): void {
+    const allocations = this.config.get().portfolio.allocations;
+    this.db.transaction(() => {
+      for (const bucket of BUCKETS) {
+        this.adjustCash(bucket, (amountUsd * allocations[bucket]) / 100);
+      }
+    });
+  }
+
+  private dayKey(now = this.clock.now()): string {
+    return new Date(now).toISOString().slice(0, 10);
+  }
+}
+
+function toPosition(row: typeof positions.$inferSelect): Position {
+  return {
+    id: row.id,
+    bucket: row.bucket as BucketId,
+    agent: row.agent as Position['agent'],
+    chain: row.chain as Position['chain'],
+    tokenAddress: row.tokenAddress,
+    tokenSymbol: row.tokenSymbol,
+    status: row.status as 'open' | 'closed',
+    quantity: row.quantity,
+    avgEntryPriceUsd: row.avgEntryPriceUsd,
+    costBasisUsd: row.costBasisUsd,
+    lastMarkPriceUsd: row.lastMarkPriceUsd,
+    highWaterPriceUsd: row.highWaterPriceUsd,
+    stopLossUsd: row.stopLossUsd,
+    takeProfitUsd: row.takeProfitUsd,
+    realizedPnlUsd: row.realizedPnlUsd,
+    feesUsd: row.feesUsd,
+    openedAt: row.openedAt,
+    closedAt: row.closedAt,
+  };
+}
+
+export { toPosition };
