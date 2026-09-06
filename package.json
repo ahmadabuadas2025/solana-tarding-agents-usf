@@ -1,7 +1,7 @@
 {
   "name": "usf-solana-trading-bot",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Multi-agent Solana trading platform with paper and live execution",
   "license": "MIT",
   "workspaces": [

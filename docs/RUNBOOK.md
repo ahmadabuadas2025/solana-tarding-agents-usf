@@ -18,6 +18,30 @@ styling, `npm run dev:hmr` puts it on 5173 instead, still proxying the API.
 
 For a single built process, `npm run build && npm start`.
 
+## "It still shows the old version"
+
+Check what is actually running before changing anything:
+
+```bash
+curl http://127.0.0.1:8787/api/health
+```
+
+It reports `appVersion`. The console shows the same thing at the bottom of the
+sidebar, and the landing page prints it in the footer. If that number is not
+what you expect, work down this list:
+
+1. **Did the pull land?** `git log --oneline -1` should match the newest commit
+   on the branch. If it does not, the pull failed, and nothing else matters.
+2. **Rebuild.** `npm run build`. If you are running `npm start`, it serves a
+   built bundle, and the bundle does not rebuild itself.
+3. **Restart the server.** An old process may still be holding port 8787.
+   On Windows: `netstat -ano | findstr :8787`, then `taskkill /PID <pid> /F`.
+4. **Hard refresh the browser.** Ctrl+Shift+R on Windows, Cmd+Shift+R on a Mac.
+
+The server sends `no-cache` on the HTML, the stylesheet and the script, so a
+stale page should not survive a normal reload. Media is cached hard on purpose:
+those filenames are stable and their contents never change.
+
 ## Checking it is healthy
 
 ```bash
@@ -26,6 +50,7 @@ curl http://127.0.0.1:8787/api/status | jq
 
 The important fields:
 
+- `appVersion` — the build that is running.
 - `mode` — what it is *actually* doing. Compare against `configuredMode`.
 - `liveReady` and `liveBlockers` — exactly what is stopping live trading.
 - `providers[]` — which are configured. Add `?probe=true` to also test reachability.

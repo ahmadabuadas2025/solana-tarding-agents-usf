@@ -1,6 +1,7 @@
 import { buildApp } from './app.js';
 import { getEnv } from './config/env.js';
 import { createServer } from './http/server.js';
+import { APP_VERSION } from './core/version.js';
 
 /**
  * Entry point.
@@ -16,7 +17,7 @@ async function main(): Promise<void> {
   await server.listen({ port: env.PORT, host: '127.0.0.1' });
 
   const mode = app.config.effectiveMode().toUpperCase();
-  app.logger.info(`USF trading platform listening on http://127.0.0.1:${env.PORT}`);
+  app.logger.info(`USF trading platform v${APP_VERSION} listening on http://127.0.0.1:${env.PORT}`);
   app.logger.info(`Mode: ${mode}`);
   app.logger.info(`Landing page  http://127.0.0.1:${env.PORT}/`);
   app.logger.info(`Dashboard     http://127.0.0.1:${env.PORT}/app/`);

@@ -4,7 +4,7 @@ import {
   type ListEntry, type Portfolio, type PositionRow, type Status, type TokenRow, type TradeRow,
   type TradeSummary,
 } from './api';
-import { BrandMark } from './ui';
+import { BrandMark, duration } from './ui';
 import { Overview } from './panels/Overview';
 import { Agents } from './panels/Agents';
 import { Scanner } from './panels/Scanner';
@@ -92,6 +92,12 @@ export default function App() {
             </button>
           ))}
         </nav>
+        {status && (
+          <div className="build-stamp" title={`Server started ${new Date(status.startedAt).toLocaleString()}`}>
+            v{status.appVersion}
+            <span> · up {duration(Date.now() - status.startedAt)}</span>
+          </div>
+        )}
       </aside>
 
       <main className="main">

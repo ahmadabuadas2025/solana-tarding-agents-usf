@@ -76,7 +76,9 @@ export interface Status {
     name: string; enabled: boolean; running: boolean; intervalMs: number;
     lastRunAt: number | null; nextRunAt: number | null; lastError: string | null; skippedCount: number;
   }>;
-  version: number;
+  appVersion: string;
+  startedAt: number;
+  configVersion: number;
 }
 
 export interface BucketState {

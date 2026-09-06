@@ -37,6 +37,9 @@ Then open:
 | Trading console | http://127.0.0.1:8787/app/ |
 | API | http://127.0.0.1:8787/api/status |
 
+To confirm which build is running: `curl http://127.0.0.1:8787/api/health`. The
+console shows the same version at the bottom of its sidebar.
+
 For development, with the server reloading and the console rebuilding as you
 edit:
 

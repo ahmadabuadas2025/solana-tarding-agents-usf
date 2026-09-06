@@ -485,3 +485,8 @@ body.paused *, body.paused *::before, body.paused *::after {
   content:"";position:absolute;inset:0;z-index:-1;
   background:linear-gradient(to bottom,rgba(10,13,24,.62),rgba(10,13,24,.9));
 }
+
+.build{
+  max-width:var(--maxw);margin:20px auto 0;
+  font-family:var(--mono);font-size:11.5px;color:var(--text-faint);letter-spacing:.04em;
+}

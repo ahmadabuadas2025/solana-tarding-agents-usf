@@ -65,8 +65,34 @@ export async function createServer(app: App): Promise<FastifyInstance> {
   const landing = resolve(root, 'site');
   const dashboard = resolve(root, 'apps', 'dashboard', 'dist');
 
+  /**
+   * Cache headers.
+   *
+   * The landing page's stylesheet and script have no content hash in their
+   * names, so a browser will happily serve a stale copy after an update and
+   * the page looks unchanged. Those get `no-cache`, which still allows a
+   * revalidation round trip but never a blind reuse.
+   *
+   * The media is different: those filenames are stable and their contents do
+   * not change, so they are cached hard. Vite already hashes the console's
+   * bundle names, which makes them safe to cache hard too.
+   */
+  const setCacheHeaders = (res: { setHeader(k: string, v: string): void }, path: string): void => {
+    if (/\.(mp4|webm|jpg|jpeg|png|webp|woff2?)$/i.test(path)) {
+      res.setHeader('cache-control', 'public, max-age=604800, immutable');
+      return;
+    }
+    res.setHeader('cache-control', 'no-cache');
+  };
+
   if (existsSync(landing)) {
-    await server.register(fastifyStatic, { root: landing, prefix: '/', decorateReply: true });
+    await server.register(fastifyStatic, {
+      root: landing,
+      prefix: '/',
+      decorateReply: true,
+      cacheControl: false,
+      setHeaders: setCacheHeaders,
+    });
   }
 
   const dashboardBuilt = existsSync(resolve(dashboard, 'index.html'));
@@ -75,6 +101,15 @@ export async function createServer(app: App): Promise<FastifyInstance> {
       root: dashboard,
       prefix: '/app/',
       decorateReply: false,
+      cacheControl: false,
+      setHeaders: (res, path) => {
+        // index.html points at the hashed bundles, so it must never be stale.
+        if (path.endsWith('index.html')) {
+          res.setHeader('cache-control', 'no-cache');
+          return;
+        }
+        setCacheHeaders(res, path);
+      },
     });
   }
 

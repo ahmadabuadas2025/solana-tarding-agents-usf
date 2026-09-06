@@ -2,9 +2,14 @@ import type { FastifyInstance } from 'fastify';
 import type { App } from '../../app.js';
 import { describeEnv } from '../../config/env.js';
 import { checkProviderHealth } from '../../providers/registry.js';
+import { APP_VERSION, STARTED_AT } from '../../core/version.js';
 
 export async function registerHealthRoutes(server: FastifyInstance, app: App): Promise<void> {
-  server.get('/health', async () => ({ ok: true, at: Date.now() }));
+  server.get('/health', async () => ({
+    ok: true,
+    at: Date.now(),
+    appVersion: APP_VERSION,
+  }));
 
   /**
    * The status panel. Reports what is wired without ever reporting a value:
@@ -32,7 +37,12 @@ export async function registerHealthRoutes(server: FastifyInstance, app: App): P
       providers,
       tokensTracked: app.repo.count(),
       scheduler: app.scheduler.status(),
-      version: app.config.get().version,
+      // The build that is running, so a stale bundle is obvious rather than
+      // something to guess at.
+      appVersion: APP_VERSION,
+      startedAt: STARTED_AT,
+      // The configuration document's own revision, bumped on every edit.
+      configVersion: app.config.get().version,
     };
   });
 }

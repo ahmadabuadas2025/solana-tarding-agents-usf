@@ -324,3 +324,19 @@ details > summary:hover { color: var(--text); }
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Which build is running. Cheap to show, and it turns "is this the new
+   version" from a guess into a glance. */
+.build-stamp {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-faint);
+  letter-spacing: 0.04em;
+}
+.build-stamp span { opacity: 0.75; }
+@media (max-width: 860px) {
+  .build-stamp { margin-top: 12px; padding-top: 10px; }
+}

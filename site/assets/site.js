@@ -586,6 +586,22 @@
     bucketObserver.observe(el);
   });
 
+  // ---- which build is running ---------------------------------------------
+  // Served alongside the API, so the footer can say which version this is.
+  // Silent when the page is opened on its own, with no API behind it.
+  (function stampBuild() {
+    var el = document.getElementById('build');
+    if (!el) return;
+    fetch('/api/health')
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (!data || !data.appVersion) return;
+        el.textContent = 'Running version ' + data.appVersion;
+        el.hidden = false;
+      })
+      .catch(function () { /* no API here, so no stamp */ });
+  })();
+
   // Pause every looping animation on a hidden tab. animation-play-state is not
   // inherited, so it has to be set on the elements and their pseudo-elements.
   document.addEventListener('visibilitychange', function () {
