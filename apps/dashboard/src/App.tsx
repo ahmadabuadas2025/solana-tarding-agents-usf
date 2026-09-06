@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  api, type AgentRow, type Allocations, type ConfigResponse, type EventRow, type ListEntry,
-  type Portfolio, type PositionRow, type Status, type TokenRow, type TradeRow, type TradeSummary,
+  api, type ActivityResponse, type AgentRow, type Allocations, type ConfigResponse, type EventRow,
+  type ListEntry, type Portfolio, type PositionRow, type Status, type TokenRow, type TradeRow,
+  type TradeSummary,
 } from './api';
 import { BrandMark } from './ui';
 import { Overview } from './panels/Overview';
@@ -10,8 +11,9 @@ import { Scanner } from './panels/Scanner';
 import { Trades } from './panels/Trades';
 import { DecisionLog } from './panels/DecisionLog';
 import { Settings } from './panels/Settings';
+import { Activity } from './panels/Activity';
 
-type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'log' | 'settings';
+type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'log' | 'activity' | 'settings';
 
 const TABS: Array<[Tab, string]> = [
   ['overview', 'Overview'],
@@ -19,6 +21,7 @@ const TABS: Array<[Tab, string]> = [
   ['scanner', 'Token scanner'],
   ['trades', 'Trade history'],
   ['log', 'Decision log'],
+  ['activity', 'Activity'],
   ['settings', 'Settings'],
 ];
 
@@ -34,18 +37,19 @@ export default function App() {
   const [events, setEvents] = useState<EventRow[]>([]);
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [lists, setLists] = useState<{ blacklist: ListEntry[]; whitelist: ListEntry[] } | null>(null);
+  const [activity, setActivity] = useState<ActivityResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAgent, setBusyAgent] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
-      const [s, p, pos, a, t, tr, sum, ev, cfg, ls] = await Promise.all([
+      const [s, p, pos, a, t, tr, sum, ev, cfg, ls, act] = await Promise.all([
         api.status(), api.portfolio(), api.positions(), api.agents(), api.tokens(),
-        api.trades(), api.tradeSummary(), api.events(), api.config(), api.lists(),
+        api.trades(), api.tradeSummary(), api.events(), api.config(), api.lists(), api.activity(),
       ]);
       setStatus(s); setPortfolio(p); setPositions(pos); setAgents(a); setTokens(t);
-      setTrades(tr); setSummary(sum); setEvents(ev); setConfig(cfg); setLists(ls);
+      setTrades(tr); setSummary(sum); setEvents(ev); setConfig(cfg); setLists(ls); setActivity(act);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reach the server.');
@@ -154,15 +158,30 @@ export default function App() {
         )}
         {tab === 'trades' && <Trades trades={trades} />}
         {tab === 'log' && <DecisionLog events={events} />}
+        {tab === 'activity' && (
+          <Activity data={activity} onClear={() => act(() => api.clearActivity(), 'Feed cleared.')} />
+        )}
         {tab === 'settings' && (
           <Settings
             data={config}
             lists={lists}
+            status={status}
             message={notice}
             onPatch={(patch) => act(() => api.patchConfig(patch), 'Settings saved.')}
             onAllocations={(a: Allocations) => act(() => api.setAllocations(a), 'Allocation saved.')}
             onFund={(amount) => act(() => api.fund(amount), 'Paper balance updated.')}
             onRemoveList={(list, address) => act(() => api.removeFromList(list, address), 'Removed.')}
+            onMode={(mode) =>
+              act(async () => {
+                const result = await api.setMode(mode);
+                if (result.effectiveMode !== result.requestedMode) {
+                  throw new Error(
+                    `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
+                      result.blockers.join(' '),
+                  );
+                }
+              }, `Now running on ${mode}.`)
+            }
           />
         )}
       </main>

@@ -5,6 +5,7 @@ import { createDb, type DbHandle } from './db/client.js';
 import { applyMigrations } from './db/migrate.js';
 import { createLogger, type Logger } from './observability/logger.js';
 import { DecisionLog } from './observability/decision-log.js';
+import { activityLog, type ActivityLog } from './observability/activity-log.js';
 import { buildProviderRegistry } from './providers/registry.js';
 import type { ProviderRegistry } from './providers/interfaces.js';
 import { TokenRepository } from './market/token-repository.js';
@@ -40,6 +41,7 @@ export interface App {
   db: DbHandle;
   logger: Logger;
   log: DecisionLog;
+  activity: ActivityLog;
   config: ConfigService;
   providers: ProviderRegistry;
   repo: TokenRepository;
@@ -230,7 +232,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
   }
 
   return {
-    db, logger, log, config, providers, repo, market, lists, security, scoring,
+    db, logger, log, activity: activityLog, config, providers, repo, market, lists, security, scoring,
     portfolio, risk, wallet, execution, liveExecutor, signals, positionsManager,
     scheduler, agents, copyTrade, smartMoney, clock,
     async shutdown() {

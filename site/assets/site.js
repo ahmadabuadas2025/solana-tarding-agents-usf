@@ -17,11 +17,29 @@
 (function () {
   'use strict';
 
-  var VIDEO_URL = 'assets/hero-scrub.mp4';
+  /**
+   * Two encodes of the same shot, both with a keyframe every eight frames.
+   * H.264 first because it decodes in hardware nearly everywhere, VP9 second
+   * for builds without the proprietary codecs (Chromium without H.264, some
+   * Linux distributions). Whichever the browser admits to supporting wins.
+   */
+  var VIDEO_SOURCES = [
+    { url: 'assets/hero-scrub.mp4', type: 'video/mp4; codecs="avc1.640028"' },
+    { url: 'assets/hero-scrub.webm', type: 'video/webm; codecs="vp9"' }
+  ];
   var POSTER_URL = 'assets/hero-poster.jpg';
   var ENDING_URL = 'assets/hero-ending.jpg';
   // Fallback when the server does not send Content-Length.
   var VIDEO_BYTES = 4200000;
+
+  function pickSource() {
+    for (var i = 0; i < VIDEO_SOURCES.length; i += 1) {
+      var candidate = VIDEO_SOURCES[i];
+      // canPlayType returns 'probably', 'maybe' or ''. Only '' is a real no.
+      if (document.createElement('video').canPlayType(candidate.type)) return candidate;
+    }
+    return null;
+  }
 
   var stage = document.getElementById('stage');
   var video = document.getElementById('hero');
@@ -295,13 +313,23 @@
   }
 
   function loadHeroBlob() {
+    var source = pickSource();
+    if (!source) {
+      // No codec this browser will take. The static hero is the right answer,
+      // not a spinner that never resolves.
+      return Promise.reject(new Error('no supported video codec'));
+    }
+
     var ctrl = new AbortController();
     var watchdog = setTimeout(function () { ctrl.abort(); }, 20000);
 
-    return fetch(VIDEO_URL, { signal: ctrl.signal })
+    return fetch(source.url, { signal: ctrl.signal })
       .then(function (res) {
         if (!res.ok) throw new Error('video ' + res.status);
         var total = Number(res.headers.get('Content-Length')) || VIDEO_BYTES;
+        // Carry the content type across. A Blob assembled from raw chunks has
+        // an empty type, and a typeless blob: URL cannot be demuxed at all.
+        var type = res.headers.get('Content-Type') || 'video/mp4';
         if (!res.body) return res.blob();
 
         var reader = res.body.getReader();
@@ -311,7 +339,7 @@
 
         function pump() {
           return reader.read().then(function (result) {
-            if (result.done) return new Blob(chunks);
+            if (result.done) return new Blob(chunks, { type: type });
             clearTimeout(watchdog);
             watchdog = setTimeout(function () { ctrl.abort(); }, 20000);
             chunks.push(result.value);
@@ -330,6 +358,11 @@
       .then(function (blob) {
         clearTimeout(watchdog);
         ring.style.setProperty('--ld', '0');
+        // The element ships with preload="none" so a phone never fetches the
+        // video it will not use. Once the Blob is in hand there is nothing
+        // left to save, and leaving it at none means Chrome buffers nothing
+        // and 'canplay' never fires.
+        video.preload = 'auto';
         video.src = URL.createObjectURL(blob);
         video.load();
         video.addEventListener('canplay', function () {

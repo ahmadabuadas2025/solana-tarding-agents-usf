@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>USF - six agents, one decision</title>
-<meta name="description" content="A multi-agent Solana trading platform. Six independent agents find, score and screen every token, and any one of them can stop a trade." />
+<title>USF - five agents, one decision</title>
+<meta name="description" content="A multi-agent Solana trading platform. Five independent agents find, score and screen every token, and a security gate can stop any of them." />
 <meta name="theme-color" content="#0a0d18" />
 <meta name="color-scheme" content="dark" />
 <!-- DEPLOY STEP: og:url and og:image need absolute URLs, which only exist once this is hosted. -->
-<meta property="og:title" content="USF - six agents, one decision" />
-<meta property="og:description" content="A multi-agent Solana trading platform. Any one agent can stop a trade." />
+<meta property="og:title" content="USF - five agents, one decision" />
+<meta property="og:description" content="A multi-agent Solana trading platform. A security gate can stop any agent." />
 <meta property="og:type" content="website" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%230a0d18'/%3E%3Ccircle cx='12' cy='12' r='2.6' fill='%23ff5c7a'/%3E%3Cg stroke='%234fd8e8' stroke-width='1.1'%3E%3Cline x1='12' y1='12' x2='20' y2='12'/%3E%3Cline x1='12' y1='12' x2='16' y2='19'/%3E%3Cline x1='12' y1='12' x2='8' y2='19'/%3E%3Cline x1='12' y1='12' x2='4' y2='12'/%3E%3Cline x1='12' y1='12' x2='8' y2='5'/%3E%3Cline x1='12' y1='12' x2='16' y2='5'/%3E%3C/g%3E%3Cg fill='%234fd8e8'%3E%3Ccircle cx='20' cy='12' r='1.7'/%3E%3Ccircle cx='16' cy='19' r='1.7'/%3E%3Ccircle cx='8' cy='19' r='1.7'/%3E%3Ccircle cx='4' cy='12' r='1.7'/%3E%3Ccircle cx='8' cy='5' r='1.7'/%3E%3Ccircle cx='16' cy='5' r='1.7'/%3E%3C/g%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -56,8 +56,8 @@
     <div class="bands" id="bands">
       <section class="band" data-band="0,0.17" data-ramp="0.04">
         <p class="kicker">Solana, automated</p>
-        <h1 class="line split" data-effect="scatter" data-spread="0.5">Six agents. One decision.</h1>
-        <p class="sub">Every token is judged six ways before a single dollar moves.</p>
+        <h1 class="line split" data-effect="scatter" data-spread="0.5">Five agents. One decision.</h1>
+        <p class="sub">Every token is judged five ways before a single dollar moves.</p>
       </section>
 
       <section class="band" data-band="0.21,0.44">
@@ -91,8 +91,8 @@
 <header class="static-hero" aria-labelledby="static-title">
   <div class="static-inner">
     <p class="kicker">Solana, automated</p>
-    <h1 id="static-title">Six agents. One decision.</h1>
-    <p class="sub">Every token is judged six ways before a single dollar moves, and any one of them can stop the trade.</p>
+    <h1 id="static-title">Five agents. One decision.</h1>
+    <p class="sub">Every token is judged five ways before a single dollar moves, and a security gate can stop any of them.</p>
     <div class="cta-row">
       <a class="btn btn-primary" href="/app/">Open the console</a>
       <a class="btn btn-ghost" href="#how">See how it decides</a>
@@ -130,6 +130,11 @@
       </g>
     </svg>
   </div>
+
+  <figure class="shot reveal">
+    <img src="assets/section-descent.jpg" alt="" loading="lazy" decoding="async" width="1600" height="900" />
+    <figcaption>The descent, partway down. Every station is still feeding the core.</figcaption>
+  </figure>
 
   <div class="cards k3">
     <article class="card reveal">
@@ -176,22 +181,37 @@
         <p>The smallest budget for the largest risk. Stricter security, stricter liquidity, tighter stops.</p>
       </div>
     </div>
+    <figure class="shot inset reveal">
+      <img src="assets/section-ring.jpg" alt="" loading="lazy" decoding="async" width="1600" height="900" />
+    </figure>
     <p class="note reveal">Change the split whenever you like. The console refuses anything that does not total 100, and only uninvested cash moves.</p>
   </div>
 </section>
 
 <section class="sec" id="agents">
   <div class="sec-head reveal">
-    <p class="kicker">The six</p>
-    <h2>Four of them trade. Two of them keep the other four honest.</h2>
+    <p class="kicker">The five</p>
+    <h2>Four of them trade. One reads the room. None of them can overrule the gate.</h2>
   </div>
   <div class="agent-grid">
     <article class="agent reveal"><span class="agent-n mono">01</span><h3>Copy Trade</h3><p>Tracks wallets, scores them on win rate, average return, drawdown and consistency, and flags the ones whose timing looks like a bot. A leader you cannot realistically follow is worth nothing.</p></article>
     <article class="agent reveal"><span class="agent-n mono">02</span><h3>Hidden Gem</h3><p>Market cap, liquidity, volume growth, holder growth, wallet spread, token age, smart money. Every gem it surfaces says why it was picked and what worried it.</p></article>
     <article class="agent reveal"><span class="agent-n mono">03</span><h3>Hot Trade</h3><p>Runs every five minutes. Volume spikes measured against the token's own baseline, not against other tokens. It refuses to chase something that has already run.</p></article>
     <article class="agent reveal"><span class="agent-n mono">04</span><h3>Small Market Cap</h3><p>The strictest of the four. It will not trade a token whose holder distribution it cannot see, because that is the exact situation it exists to avoid.</p></article>
-    <article class="agent reveal accent"><span class="agent-n mono">05</span><h3>Token Security</h3><p>Contract authorities, taxes, transfer limits, liquidity locks, holder concentration, wash trading, copycat symbols. It holds the blacklist and it has a veto.</p></article>
-    <article class="agent reveal accent"><span class="agent-n mono">06</span><h3>Social Intelligence</h3><p>Mentions, sentiment, trend and source quality, plus a spam score whose whole job is to stop bought hype reading as demand.</p></article>
+    <article class="agent reveal accent"><span class="agent-n mono">05</span><h3>Social Intelligence</h3><p>Mentions, sentiment, trend and source quality, plus a spam score whose whole job is to stop bought hype reading as demand. It scores tokens for the other four and never trades itself.</p></article>
+  </div>
+
+  <div class="gate-block reveal">
+    <img class="gate-shot" src="assets/section-core.jpg" alt="" loading="lazy" decoding="async" width="1600" height="900" />
+    <div>
+      <p class="kicker">And the gate</p>
+      <h3>Token Security</h3>
+      <p>Contract authorities, taxes, transfer limits, liquidity locks, holder concentration, wash
+      trading, copycat symbols. It holds the blacklist and it has a veto over all five.</p>
+      <p class="note">It is not on a schedule like the others. It runs before every single trade,
+      and again inside the pipeline, because time passes between an agent liking a token and the
+      money actually moving.</p>
+    </div>
   </div>
 </section>
 
@@ -236,6 +256,7 @@
 
 <section class="sec cta-sec">
   <div class="cta-card reveal">
+    <div class="cta-bg" aria-hidden="true"></div>
     <h2>Start it in paper mode and watch a week go by.</h2>
     <p class="lede">Six agents scanning, most cycles ending in nothing, every refusal written down with its reason. Then decide whether you want it spending real money.</p>
     <div class="cta-row">

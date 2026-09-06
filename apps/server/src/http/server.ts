@@ -11,6 +11,26 @@ import { registerRoutes } from './routes/index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
+const NOT_BUILT_PAGE = `<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Console not built yet</title>
+<style>
+  body{background:#0a0d18;color:#e8ecf7;font:16px/1.6 system-ui,sans-serif;
+       display:grid;place-items:center;min-height:100vh;margin:0;padding:24px}
+  div{max-width:38rem}
+  h1{font-size:22px;margin:0 0 12px}
+  code{background:#161d33;border:1px solid #33406a;border-radius:6px;padding:2px 7px;
+       font-family:ui-monospace,monospace;font-size:14px}
+  p{color:#9aa5c4}
+</style>
+<div>
+  <h1>The console has not been built yet</h1>
+  <p>The API is running, but there is no dashboard bundle to serve. Build it once:</p>
+  <p><code>npm run build</code> then <code>npm start</code></p>
+  <p>Or run <code>npm run dev</code>, which builds the console and rebuilds it
+     whenever you change it, all on this same port.</p>
+</div>`;
+
 export async function createServer(app: App): Promise<FastifyInstance> {
   const env = getEnv();
   const server = Fastify({ logger: false, bodyLimit: 1_048_576 });
@@ -48,21 +68,33 @@ export async function createServer(app: App): Promise<FastifyInstance> {
   if (existsSync(landing)) {
     await server.register(fastifyStatic, { root: landing, prefix: '/', decorateReply: true });
   }
-  if (existsSync(dashboard)) {
+
+  const dashboardBuilt = existsSync(resolve(dashboard, 'index.html'));
+  if (dashboardBuilt) {
     await server.register(fastifyStatic, {
       root: dashboard,
       prefix: '/app/',
       decorateReply: false,
     });
+  }
+
+  // `/app` with no trailing slash would otherwise miss the static prefix and
+  // fall through to the not-found handler.
+  server.get('/app', async (_request, reply) => reply.redirect('/app/', 301));
+
+  server.setNotFoundHandler((request, reply) => {
+    if (!request.url.startsWith('/app')) {
+      return reply.status(404).send({ error: 'NOT_FOUND', message: 'No such route.' });
+    }
     // The dashboard is a single-page app, so any unknown /app path is a route
     // inside it rather than a missing file.
-    server.setNotFoundHandler((request, reply) => {
-      if (request.url.startsWith('/app')) {
-        return reply.type('text/html').sendFile('index.html', dashboard);
-      }
-      return reply.status(404).send({ error: 'NOT_FOUND', message: 'No such route.' });
-    });
-  }
+    if (dashboardBuilt) {
+      return reply.type('text/html').sendFile('index.html', dashboard);
+    }
+    // Nothing built yet. Say so plainly instead of a bare 404, because this is
+    // the first thing someone hits when they start the server before building.
+    return reply.status(503).type('text/html').send(NOT_BUILT_PAGE);
+  });
 
   return server;
 }

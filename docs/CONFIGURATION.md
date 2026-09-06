@@ -118,7 +118,7 @@ they die of weak momentum.
 
 | Agent | Notable thresholds |
 |---|---|
-| `copy_trade` | `followedWallets`, `minTraderScore` 65, `copyRatio` 0.05, `mirrorExits` true |
+| `copy_trade` | `intervalSec` 900, `followedWallets`, `minTraderScore` 65, `copyRatio` 0.05, `mirrorExits` true |
 | `hidden_gem` | market cap 100k to 10M, `minVolumeGrowthPct` 40, age 12h to 120d |
 | `hot_trade` | `intervalSec` 300, `minVolumeSpikeMultiple` 2.5, `maxChaseGainPct` 60 |
 | `small_market_cap` | market cap 50k to 2M, `maxWalletConcentrationPct` 40, own `minSecurityScore` 75 |

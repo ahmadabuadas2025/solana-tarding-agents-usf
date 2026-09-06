@@ -1,4 +1,5 @@
 import { ProviderError } from '../core/errors.js';
+import { activityLog } from '../observability/activity-log.js';
 
 /**
  * One HTTP client for every provider.
@@ -54,7 +55,10 @@ export class HttpClient {
     const ttl = init?.cacheTtlMs ?? this.cacheTtlMs;
     if (ttl > 0) {
       const hit = this.cache.get(url);
-      if (hit && hit.expiresAt > Date.now()) return hit.value as T;
+      if (hit && hit.expiresAt > Date.now()) {
+        this.report(url, 'GET', 200, 0, true, null, 0);
+        return hit.value as T;
+      }
     }
     const value = await this.request<T>(url, { ...init, method: 'GET' });
     if (ttl > 0) this.putCache(url, value, ttl);
@@ -97,6 +101,46 @@ export class HttpClient {
     return next;
   }
 
+  /**
+   * Push one call onto the activity feed.
+   *
+   * The URL is stripped of its query string before it is recorded, because
+   * several providers carry their API key there and this feed is served to
+   * the browser.
+   */
+  private report(
+    url: string,
+    method: string,
+    status: number | null,
+    durationMs: number,
+    cached: boolean,
+    error: string | null,
+    attempt: number,
+  ): void {
+    let host = url;
+    let path = '';
+    try {
+      const parsed = new URL(url);
+      host = parsed.host;
+      path = parsed.pathname;
+    } catch {
+      /* keep the raw string */
+    }
+    activityLog.recordHttp({
+      provider: this.providerName,
+      method,
+      url: `${host}${path}`,
+      host,
+      path,
+      status,
+      durationMs,
+      cached,
+      ok: error === null,
+      error,
+      attempt,
+    });
+  }
+
   private async request<T>(url: string, init: RequestInit): Promise<T> {
     const host = safeHost(url);
     return this.schedule(host, async () => {
@@ -108,6 +152,8 @@ export class HttpClient {
         }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+        const startedAt = Date.now();
+        const method = (init.method ?? 'GET').toUpperCase();
         try {
           const res = await fetch(url, {
             ...init,
@@ -116,6 +162,7 @@ export class HttpClient {
           });
           if (!res.ok) {
             const body = await res.text().catch(() => '');
+            this.report(url, method, res.status, Date.now() - startedAt, false, `HTTP ${res.status}`, attempt);
             if (RETRYABLE_STATUS.has(res.status) && attempt < this.maxRetries) {
               lastError = new ProviderError(this.providerName, `HTTP ${res.status}`, {
                 status: res.status,
@@ -128,8 +175,13 @@ export class HttpClient {
               body: body.slice(0, 300),
             });
           }
-          return (await res.json()) as T;
+          const parsed = (await res.json()) as T;
+          this.report(url, method, res.status, Date.now() - startedAt, false, null, attempt);
+          return parsed;
         } catch (err) {
+          if (!(err instanceof ProviderError)) {
+            this.report(url, method, null, Date.now() - startedAt, false, describeError(err), attempt);
+          }
           lastError = err;
           const retryable =
             err instanceof ProviderError

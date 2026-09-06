@@ -99,7 +99,11 @@ export const DEFAULT_CONFIG: TradingConfig = {
   agents: {
     copy_trade: {
       enabled: true,
-      intervalSec: 60,
+      // Fifteen minutes. Polling a wallet list harder than this burns the
+      // provider's free tier without finding much: a leader's entry is still
+      // worth copying minutes later, and maxTradeAgeSec is what actually
+      // decides whether a trade is too stale to follow.
+      intervalSec: 900,
       minScore: 65,
       minConfidence: 0.55,
       // A copy trade lives or dies on the leader's record, so the trader

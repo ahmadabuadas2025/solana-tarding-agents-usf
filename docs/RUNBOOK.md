@@ -9,8 +9,14 @@ npm run migrate
 npm run dev
 ```
 
-`npm run dev` runs the API with reload on 8787 and the dashboard's dev server
-on 5173. For a single process serving everything, use `npm run build && npm start`.
+`npm run dev` serves everything on **port 8787**: the API, the landing page at
+`/` and the console at `/app/`. The console is rebuilt as you edit it. There is
+no second port.
+
+If you want Vite's hot module reload while working on the console's own
+styling, `npm run dev:hmr` puts it on 5173 instead, still proxying the API.
+
+For a single built process, `npm run build && npm start`.
 
 ## Checking it is healthy
 
@@ -39,6 +45,24 @@ This is usually correct behaviour. Work down the list:
 5. **Daily loss limit.** Once breached, trading halts until the next UTC day.
 6. **Thresholds.** `minScore` and `minConfidence` are deliberately strict.
    Lower them in Settings if you want more activity, and expect worse trades.
+
+## Seeing what it is actually doing
+
+The **Activity** tab is the live feed: every provider call with its status and
+timing, and every log line, in order. Open it and press Scan now on the Agents
+tab to watch a whole cycle happen.
+
+What to look for:
+
+- **403 or 401 on a provider** means the key is missing or wrong. The panel
+  names the provider.
+- **429** means a rate limit. Raise that agent's `intervalSec`.
+- **A provider with zero calls** is not configured at all.
+- **`cached`** in the status column means the answer came from the client's own
+  cache and cost nothing.
+
+Query strings are stripped before anything is recorded, because several
+providers carry their key there and this feed is served to the browser.
 
 ## "An agent keeps failing"
 
@@ -104,8 +128,8 @@ long run does not grow without bound.
 npm test
 ```
 
-98 tests covering scoring, security rules and the gate, risk limits, bucket
+106 tests covering scoring, security rules and the gate, risk limits, bucket
 maths, paper execution, the live abstraction, the scheduler's overlap lock,
-trader scoring, config validation, and the full pipeline from discovery to a
-booked trade. They run against an in-memory database with static providers, so
+trader scoring, config validation, the activity feed's redaction, and the full
+pipeline from discovery to a booked trade. They run against an in-memory database with static providers, so
 they need no network and no keys.

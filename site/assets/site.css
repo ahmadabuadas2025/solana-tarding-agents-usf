@@ -436,3 +436,52 @@ img{max-width:100%}
 body.paused *, body.paused *::before, body.paused *::after {
   animation-play-state: paused !important;
 }
+
+/* The security gate sits below the agent grid: it is not one of the five, and
+   the layout should not pretend otherwise. */
+.gate-block{
+  margin-top:16px;border:1px solid rgba(255,92,122,.28);border-radius:14px;
+  padding:24px 26px;
+  background:
+    radial-gradient(ellipse 60% 130% at 0% 50%,rgba(255,92,122,.09),transparent 68%),
+    linear-gradient(165deg,rgba(22,29,51,.7),rgba(10,13,24,.4));
+}
+.gate-block .kicker{color:var(--accent);margin-bottom:10px}
+.gate-block h3{font-family:var(--display);font-size:19px;font-weight:600;margin:0 0 10px}
+.gate-block p{margin:0 0 10px;color:var(--text-dim);font-size:14.5px;max-width:74ch}
+.gate-block .note{margin:0;font-size:13.5px}
+
+/* --- stills from the hero's own footage ----------------------------------- */
+.shot{
+  margin:0 0 40px;border:1px solid var(--line);border-radius:16px;overflow:hidden;
+  background:var(--panel);
+}
+.shot img{display:block;width:100%;height:auto}
+.shot figcaption{
+  padding:12px 18px;font-family:var(--mono);font-size:11.5px;letter-spacing:.02em;
+  color:var(--text-faint);border-top:1px solid var(--line);
+}
+.shot.inset{margin:26px 0 0}
+
+.gate-block{display:grid;grid-template-columns:minmax(0,300px) 1fr;gap:26px;align-items:center}
+.gate-shot{
+  display:block;width:100%;height:100%;max-height:220px;object-fit:cover;
+  border-radius:11px;border:1px solid var(--line);
+}
+@media(max-width:760px){
+  .gate-block{grid-template-columns:1fr}
+  .gate-shot{max-height:180px}
+}
+
+/* The closing card rests on the ending frame, the shot the hero arrives at. */
+.cta-card{position:relative;overflow:hidden;isolation:isolate}
+.cta-bg{
+  position:absolute;inset:0;z-index:-1;
+  background-image:url('hero-ending.jpg');
+  background-size:cover;background-position:center;
+  opacity:.3;
+}
+.cta-card::after{
+  content:"";position:absolute;inset:0;z-index:-1;
+  background:linear-gradient(to bottom,rgba(10,13,24,.62),rgba(10,13,24,.9));
+}

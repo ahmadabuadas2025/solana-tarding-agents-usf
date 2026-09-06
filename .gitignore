@@ -31,7 +31,8 @@ logs/
 *.log
 npm-debug.log*
 
-# generation working files, never shipped
+# generation working files, never shipped. The processed media under
+# site/assets is committed on purpose so the page works on a fresh clone.
 review/
 raw/
 

@@ -37,11 +37,17 @@ Then open:
 | Trading console | http://127.0.0.1:8787/app/ |
 | API | http://127.0.0.1:8787/api/status |
 
-For development with hot reload on both the server and the dashboard:
+For development, with the server reloading and the console rebuilding as you
+edit:
 
 ```bash
 npm run dev
 ```
+
+**Everything is on port 8787.** The console is served by the API server, so
+there is no second port to remember. (`npm run dev:hmr` runs Vite's hot-reload
+server on 5173 instead, if you are working on the console's own styling and
+want instant refresh.)
 
 Requires Node 20.11 or newer.
 
@@ -59,8 +65,18 @@ screen.
 HELIUS_API_KEY=            # your Helius key
 LUNARCRUSH_API_KEY=        # your LunarCrush key
 OPENROUTER_API_KEY=        # your OpenRouter key
-SOLANA_RPC_URL=https://solana-mainnet.gateway.tatum.io
+SOLANA_RPC_URL=https://solana-mainnet.gateway.tatum.io/
 SOLANA_RPC_API_KEY=        # Tatum wants its key in a header, so put it here
+```
+
+Tatum's gateway takes its key in an `x-api-key` header rather than in the URL,
+which is why it has its own field. Check it works with:
+
+```bash
+curl --request POST --url 'https://solana-mainnet.gateway.tatum.io/' \
+  --header 'content-type: application/json' \
+  --header 'x-api-key: YOUR_TATUM_KEY' \
+  --data '{"id":1,"jsonrpc":"2.0","method":"getBlockHeight"}'
 ```
 
 `docs/API_KEYS.md` explains what each one does, what breaks without it, and
@@ -130,14 +146,17 @@ a settings change.
 
 ## The agents
 
+Five scheduled agents, plus a security gate that is not on a schedule because
+it runs before every single trade.
+
 | # | Agent | What it does |
 |---|---|---|
-| 1 | Copy Trade | Tracks wallets, rates them on win rate, average return, drawdown and consistency, and flags timing that looks automated. |
+| 1 | Copy Trade | Tracks wallets, rates them on win rate, average return, drawdown and consistency, and flags timing that looks automated. Scans every 15 minutes. |
 | 2 | Hidden Gem | Small caps with growing holders and growing volume that the market has not repriced. Explains every pick. |
 | 3 | Hot Trade | Runs every 5 minutes. Volume spikes measured against the token's own baseline. Refuses to chase. |
 | 4 | Small Market Cap | The strictest. Will not trade a token whose holder distribution it cannot see. |
-| 5 | Token Security | The hard gate. Holds the blacklist. Has a veto. |
-| 6 | Social Intelligence | Mentions, sentiment, trend, source quality and a spam score to stop bought hype reading as demand. |
+| 5 | Social Intelligence | Mentions, sentiment, trend, source quality and a spam score to stop bought hype reading as demand. Scores tokens for the others and never trades. |
+| — | Token Security | The hard gate. Not scheduled: it runs before every trade, and again inside the pipeline. Holds the blacklist and has a veto over all five. |
 
 The five-minute interval starts a *scan*, not a trade. Most cycles produce
 nothing, and that is the system working correctly.
@@ -181,15 +200,14 @@ npm run migrate      # apply database migrations
 `site/` is a scroll-scrubbed cinematic page, plain HTML and CSS and vanilla
 JavaScript with no build step. The server serves it at `/`.
 
-The hero video is not in git, because it is several megabytes of binary that
-every clone would carry forever. To fetch and encode it:
+The hero video ships with the repository, in two encodes so every browser gets
+one: H.264 for hardware decoding, VP9 for builds without the proprietary
+codecs. Both carry a keyframe every eight frames, which is what makes
+scrubbing smooth rather than steppy.
 
-```bash
-./site/fetch-assets.sh
-```
-
-The page is complete and correct without it: it falls back to a designed still
-hero, which is also what phones and reduced-motion visitors get by design.
+Phones, short landscape screens and anyone with reduced motion turned on get a
+designed still hero instead. That is a deliberate state, not a fallback for
+failure, and the page is complete in it.
 
 ---
 
@@ -199,6 +217,19 @@ hero, which is also what phones and reduced-motion visitors get by design.
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) — every tunable parameter
 - [`docs/API_KEYS.md`](docs/API_KEYS.md) — what each provider does
 - [`docs/RUNBOOK.md`](docs/RUNBOOK.md) — running it, and what to do when something misbehaves
+
+## Watching it work
+
+The console has two logs, and they answer different questions.
+
+**Decision log** is the durable record: every accepted and refused trade, with
+the scores, security flags and risk checks that caused it. It answers *why did
+that happen*.
+
+**Activity** is the live feed: every outbound provider call with its status and
+timing, and every application log line, interleaved in order. It answers *what
+is it doing right now*, and it is the fastest way to spot a rate limit, a dead
+endpoint, or a key that is not being picked up.
 
 ---
 

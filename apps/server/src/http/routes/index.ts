@@ -7,6 +7,7 @@ import { registerTokenRoutes } from './tokens.js';
 import { registerTradeRoutes } from './trades.js';
 import { registerConfigRoutes } from './config.js';
 import { registerControlRoutes } from './control.js';
+import { registerActivityRoutes } from './activity.js';
 
 export async function registerRoutes(server: FastifyInstance, app: App): Promise<void> {
   await server.register(
@@ -18,6 +19,7 @@ export async function registerRoutes(server: FastifyInstance, app: App): Promise
       await registerTradeRoutes(api, app);
       await registerConfigRoutes(api, app);
       await registerControlRoutes(api, app);
+      await registerActivityRoutes(api, app);
     },
     { prefix: '/api' },
   );

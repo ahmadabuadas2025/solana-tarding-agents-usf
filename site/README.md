@@ -7,32 +7,34 @@ Plain HTML, CSS and vanilla JavaScript. No build step.
 
 ## Running it
 
-The hero needs a local server, because browsers block `fetch` on `file://`
-URLs and the video is loaded as a Blob:
+The API server serves this page at `/`, so `npm run dev` from the repository
+root is all you need. On its own:
 
 ```bash
 npx http-server site -p 4173
 ```
 
-The API server also serves this page at `/` when it is running, so
-`npm run dev` from the repository root is usually enough.
+It needs a server rather than a double-clicked file, because browsers block
+`fetch` on `file://` URLs and the video is loaded as a Blob. Opening
+`index.html` directly shows the designed still hero instead, which is the
+intended fallback rather than a bug.
 
-Double-clicking `index.html` shows the designed still-image hero instead of the
-scroll video. That is the intended fallback, not a bug.
+## The media
 
-## The hero video
+Everything is committed, so a fresh clone works with no extra step:
 
-`assets/hero-scrub.mp4`, `hero-poster.jpg` and `hero-ending.jpg` are not in
-git: they are binary, they are several megabytes, and they would be carried by
-every clone forever.
+| File | What it is |
+|---|---|
+| `hero-scrub.mp4` | H.264, for hardware decoding nearly everywhere |
+| `hero-scrub.webm` | VP9, for browsers built without the proprietary codecs |
+| `hero-poster.jpg` | First frame, shown while the video loads |
+| `hero-ending.jpg` | The composed resting frame, reused as the static hero and behind the closing card |
+| `section-*.jpg` | Stills pulled from the same footage, so the page and the video are one world |
 
-```bash
-./site/fetch-assets.sh
-```
+Both encodes carry a keyframe every eight frames (`-g 8`). A browser can only
+seek precisely to a keyframe, so without that density scrubbing visibly steps
+instead of gliding. If you re-encode, keep it.
 
-That downloads the rendered hero and runs the encodes the scrub needs, in
-particular a keyframe every eight frames. Without that keyframe density the
-scrub stutters, because a browser can only seek precisely to a keyframe.
-
-The page is complete without them. Every caption still plays, every section
-still works, and the hero falls back to a designed still.
+The loader asks the browser which codec it will take and fetches only that one.
+If it will take neither, the page serves the static hero rather than a spinner
+that never resolves.

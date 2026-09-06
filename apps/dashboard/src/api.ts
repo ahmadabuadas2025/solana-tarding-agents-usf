@@ -7,10 +7,13 @@
 const BASE = '/api';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
-  });
+  // Only declare a JSON body when there actually is one. Fastify rejects a
+  // bodyless request that claims content-type: application/json, which is
+  // every POST and DELETE that takes no arguments.
+  const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) ?? {}) };
+  if (init?.body != null) headers['content-type'] = 'application/json';
+
+  const res = await fetch(`${BASE}${path}`, { ...init, headers });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw new Error(body?.message ?? `Request failed with ${res.status}`);
@@ -29,6 +32,9 @@ export const api = {
   events: (limit = 120) => request<EventRow[]>(`/events?limit=${limit}`),
   config: () => request<ConfigResponse>('/config'),
   lists: () => request<{ blacklist: ListEntry[]; whitelist: ListEntry[] }>('/lists'),
+  activity: (kind?: 'http' | 'log') =>
+    request<ActivityResponse>(`/activity?limit=250${kind ? `&kind=${kind}` : ''}`),
+  clearActivity: () => request<{ ok: boolean }>('/activity', { method: 'DELETE' }),
 
   patchConfig: (patch: unknown) =>
     request<{ config: TradingConfig }>('/config', { method: 'PATCH', body: JSON.stringify(patch) }),
@@ -142,6 +148,25 @@ export interface EventRow {
   id: number; level: string; category: string; agent: string | null;
   tokenAddress: string | null; signalId: string | null;
   message: string; payload: Record<string, unknown> | null; createdAt: number;
+}
+
+export interface HttpActivity {
+  id: number; kind: 'http'; at: number; provider: string; method: string;
+  url: string; host: string; path: string; status: number | null;
+  durationMs: number; cached: boolean; ok: boolean; error: string | null; attempt: number;
+}
+
+export interface LogActivity {
+  id: number; kind: 'log'; at: number; level: string;
+  message: string; context: Record<string, unknown> | null;
+}
+
+export type ActivityEntry = HttpActivity | LogActivity;
+
+export interface ActivityResponse {
+  entries: ActivityEntry[];
+  stats: Array<{ provider: string; calls: number; cached: number; errors: number; avgMs: number; lastAt: number | null }>;
+  buffered: number;
 }
 
 export interface ListEntry {

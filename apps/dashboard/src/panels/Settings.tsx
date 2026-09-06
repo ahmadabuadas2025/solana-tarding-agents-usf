@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  BUCKET_LABELS, type Allocations, type BucketId, type ConfigResponse, type ListEntry,
+  BUCKET_LABELS, type Allocations, type BucketId, type ConfigResponse, type ListEntry, type Status,
 } from '../api';
 import { Card, Empty, shorten } from '../ui';
 
@@ -27,14 +27,16 @@ const RISK_FIELDS: Array<[string, string, string]> = [
 ];
 
 export function Settings({
-  data, lists, onPatch, onAllocations, onFund, onRemoveList, message,
+  data, lists, status, onPatch, onAllocations, onFund, onRemoveList, onMode, message,
 }: {
   data: ConfigResponse | null;
   lists: { blacklist: ListEntry[]; whitelist: ListEntry[] } | null;
+  status: Status | null;
   onPatch: (patch: unknown) => void;
   onAllocations: (a: Allocations) => void;
   onFund: (amount: number) => void;
   onRemoveList: (list: 'blacklist' | 'whitelist', address: string) => void;
+  onMode: (mode: 'paper' | 'live') => void;
   message: string | null;
 }) {
   const [alloc, setAlloc] = useState<Allocations | null>(null);
@@ -60,6 +62,10 @@ export function Settings({
   return (
     <>
       {message && <div className="banner warn">{message}</div>}
+
+      <div className="section">
+        <ModeCard data={data} status={status} onMode={onMode} />
+      </div>
 
       <div className="section">
         <Card
@@ -168,6 +174,100 @@ export function Settings({
         />
       </div>
     </>
+  );
+}
+
+/**
+ * Paper and live.
+ *
+ * Live needs two independent switches: this one, and the confirmation phrase in
+ * the environment file. This card shows exactly which of them are satisfied
+ * rather than letting the request fail quietly back to paper.
+ */
+function ModeCard({
+  data, status, onMode,
+}: { data: ConfigResponse; status: Status | null; onMode: (m: 'paper' | 'live') => void }) {
+  const effective = data.effectiveMode;
+  const configured = data.config.mode;
+  const blockers = status?.liveBlockers ?? [];
+  const ready = status?.liveReady ?? false;
+  const wallet = status?.wallet;
+
+  return (
+    <Card
+      title="Trading mode"
+      action={<span className={`tag ${effective === 'live' ? 'bad' : 'ok'}`}>running on {effective}</span>}
+    >
+      {configured !== effective && (
+        <div className="banner warn" style={{ marginBottom: 14 }}>
+          The configuration asks for <b>{configured}</b>, but the system is running on <b>{effective}</b>.
+          The blockers below are why.
+        </div>
+      )}
+
+      <div className="grid k2" style={{ gap: 14, marginBottom: 16 }}>
+        <div>
+          <div className="stat-label">Wallet</div>
+          <div className="mono" style={{ fontSize: 13, wordBreak: 'break-all' }}>
+            {wallet?.address ? (
+              wallet.address
+            ) : (
+              <span className="dim">Not configured. Paper trading does not need one.</span>
+            )}
+          </div>
+          {wallet?.error && <div className="down" style={{ fontSize: 12, marginTop: 5 }}>{wallet.error}</div>}
+        </div>
+        <div>
+          <div className="stat-label">Environment armed</div>
+          <div className="mono" style={{ fontSize: 13 }}>
+            {status?.liveArmed
+              ? <span className="up">LIVE_TRADING_CONFIRMED is set</span>
+              : <span className="dim">LIVE_TRADING_CONFIRMED is not set</span>}
+          </div>
+        </div>
+      </div>
+
+      {blockers.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div className="stat-label">Still blocking live trading</div>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 20, color: 'var(--text-dim)', fontSize: 13.5 }}>
+            {blockers.map((b) => <li key={b}>{b}</li>)}
+          </ul>
+        </div>
+      )}
+
+      <div className="row">
+        <button
+          className={`btn ${effective === 'paper' ? 'primary' : ''}`}
+          disabled={configured === 'paper'}
+          onClick={() => onMode('paper')}
+        >
+          Use paper money
+        </button>
+        <button
+          className="btn"
+          disabled={configured === 'live'}
+          onClick={() => {
+            const warning = ready
+              ? 'Switch to LIVE trading? Real transactions will be sent from your wallet.'
+              : 'Live trading is not fully armed yet, so the system will stay on paper. Set the mode anyway?';
+            if (confirm(warning)) onMode('live');
+          }}
+        >
+          {ready ? 'Switch to my live wallet' : 'Set live (not armed yet)'}
+        </button>
+      </div>
+
+      {!ready && (
+        <p className="note" style={{ marginTop: 12 }}>
+          To finish arming live trading, add these to your <span className="mono">.env</span> file and
+          restart: <span className="mono">TRADING_MODE=live</span>,{' '}
+          <span className="mono">LIVE_TRADING_CONFIRMED=I_UNDERSTAND_LIVE_TRADING_RISK</span> and your{' '}
+          <span className="mono">WALLET_PRIVATE_KEY</span>. Both switches have to agree before a real
+          transaction can be sent.
+        </p>
+      )}
+    </Card>
   );
 }
 

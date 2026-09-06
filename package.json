@@ -14,7 +14,7 @@
   "scripts": {
     "setup": "npm install && npm run migrate",
     "migrate": "npm -w @usf/server run migrate",
-    "dev": "concurrently -n server,dashboard -c cyan,magenta \"npm -w @usf/server run dev\" \"npm -w @usf/dashboard run dev\"",
+    "dev": "npm -w @usf/dashboard run build && concurrently -n server,console -c cyan,magenta \"npm -w @usf/server run dev\" \"npm -w @usf/dashboard run dev\"",
     "dev:server": "npm -w @usf/server run dev",
     "dev:dashboard": "npm -w @usf/dashboard run dev",
     "build": "npm -w @usf/dashboard run build && npm -w @usf/server run build",
@@ -22,7 +22,8 @@
     "test": "npm -w @usf/server run test",
     "test:watch": "npm -w @usf/server run test:watch",
     "typecheck": "npm -w @usf/server run typecheck && npm -w @usf/dashboard run typecheck",
-    "lint": "npm run typecheck"
+    "lint": "npm run typecheck",
+    "dev:hmr": "concurrently -n server,console -c cyan,magenta \"npm -w @usf/server run dev\" \"npm -w @usf/dashboard run dev:hmr\""
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
