@@ -9,6 +9,14 @@ import type { SocialDataProvider } from '../interfaces.js';
  * sentiment, which is far cheaper and far more terms-of-service friendly than
  * scraping each platform. Rate limited hard on the free tier, so the cache TTL
  * is long and every failure degrades to null rather than throwing.
+ *
+ * As of writing, LunarCrush's public v4 endpoints (`coins/{symbol}/v1` and
+ * `coins/list/v1`) answer HTTP 402 (payment required) for keys on the free
+ * tier — every call here degrades to null exactly like any other failure, so
+ * this provider quietly stops producing anything. The registry wraps it in
+ * `CompositeSocialProvider` alongside the news-feed provider precisely for
+ * this: the social dimension keeps working from headlines even while this
+ * one is fully paywalled. If your plan changes, nothing here needs editing.
  */
 
 const BASE = 'https://lunarcrush.com/api4/public';

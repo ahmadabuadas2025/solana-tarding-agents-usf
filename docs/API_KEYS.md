@@ -39,18 +39,33 @@ is for. If your RPC carries the key inside the URL instead, put the whole URL in
 Used for holder distribution, wallet balances, sending transactions and
 confirming them.
 
-### LunarCrush — social and sentiment
+### LunarCrush — social and sentiment (optional)
 Free tier, rate limited hard, so the agent caches for the interval you set and
 paces itself to roughly one call every six seconds.
 
 It aggregates X, Reddit, YouTube, TikTok and news, which is cheaper and far
-friendlier to each platform's terms than scraping them separately.
-
-Without it the social and sentiment dimensions score neutral and are marked as
-having no data, which lowers the confidence of every signal that would have
-leaned on them.
+friendlier to each platform's terms than scraping them separately. **As of
+writing, LunarCrush's public v4 endpoints answer HTTP 402 (payment required)
+on the free tier**, so a key here currently produces nothing — every call
+degrades to null like any other failure. Leave it blank until that changes, or
+paste one anyway; it costs nothing to have configured and picks back up
+automatically once the endpoint is reachable again.
 
 Get one at https://lunarcrush.com/developers
+
+### News feed — social fallback, no key needed
+Always on, regardless of the LunarCrush key. Reads Solana's own developer news
+(`solana.com/news`) plus CoinDesk, CoinTelegraph, Decrypt and The Block over
+plain RSS, matches headlines against a token's symbol and name, and produces
+the same mentions/sentiment shape LunarCrush does — just coarser, since a
+headline mention is a weaker signal than a cross-platform aggregator. This is
+what the social and sentiment dimensions actually run on today.
+
+`agents.social.getSnapshot` tries LunarCrush first when a key is present and
+falls back to this feed on any failure (including the 402 above); after a few
+consecutive failures it stops calling LunarCrush for half an hour rather than
+spending a round trip on a key that is not going to answer. No setup, no key,
+nothing to rotate.
 
 ### OpenRouter — plain-language summaries
 Optional, and used for exactly one thing: rephrasing a decision the engine has

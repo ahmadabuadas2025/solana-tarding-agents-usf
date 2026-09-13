@@ -65,6 +65,29 @@ export class HttpClient {
     return value;
   }
 
+  /** Same rate limiting, retry and caching as getJson, for endpoints that answer with text (RSS/XML) rather than JSON. */
+  async getText(url: string, init?: RequestInit & { cacheTtlMs?: number }): Promise<string> {
+    const ttl = init?.cacheTtlMs ?? this.cacheTtlMs;
+    if (ttl > 0) {
+      const hit = this.cache.get(url);
+      if (hit && hit.expiresAt > Date.now()) {
+        this.report(url, 'GET', 200, 0, true, null, 0);
+        return hit.value as string;
+      }
+    }
+    const value = await this.request<string>(
+      url,
+      {
+        ...init,
+        method: 'GET',
+        headers: { accept: 'application/rss+xml, application/xml, text/xml, */*', ...(init?.headers ?? {}) },
+      },
+      (res) => res.text(),
+    );
+    if (ttl > 0) this.putCache(url, value, ttl);
+    return value;
+  }
+
   async postJson<T>(url: string, body: unknown, init?: RequestInit): Promise<T> {
     return this.request<T>(url, {
       ...init,
@@ -141,7 +164,11 @@ export class HttpClient {
     });
   }
 
-  private async request<T>(url: string, init: RequestInit): Promise<T> {
+  private async request<T>(
+    url: string,
+    init: RequestInit,
+    parse: (res: Response) => Promise<T> = (res) => res.json() as Promise<T>,
+  ): Promise<T> {
     const host = safeHost(url);
     return this.schedule(host, async () => {
       let lastError: unknown = null;
@@ -175,7 +202,7 @@ export class HttpClient {
               body: body.slice(0, 300),
             });
           }
-          const parsed = (await res.json()) as T;
+          const parsed = await parse(res);
           this.report(url, method, res.status, Date.now() - startedAt, false, null, attempt);
           return parsed;
         } catch (err) {

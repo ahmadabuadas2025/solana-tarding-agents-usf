@@ -1,7 +1,27 @@
 import { config as loadDotenv } from 'dotenv';
+import { existsSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
-loadDotenv();
+/**
+ * `.env` lives at the repo root (that is where `.env.example` and the README
+ * point), but this package's scripts run with the working directory set to
+ * `apps/server`. Loading `.env` with no path resolves it against `cwd`, which
+ * would silently miss the real file and leave every secret unset. Anchoring
+ * the lookup to this file's own location, four directories up, finds the
+ * repo root regardless of where the process was launched from.
+ *
+ * Tests are the one exception: they must never pick up a developer's real
+ * wallet key or API keys from a local `.env`, or a suite's outcome would
+ * depend on whoever's machine it runs on. Vitest sets NODE_ENV to `test`
+ * before this module loads, so the file is simply never read there.
+ */
+if (process.env.NODE_ENV !== 'test') {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
+  const rootEnvPath = resolve(repoRoot, '.env');
+  loadDotenv({ path: existsSync(rootEnvPath) ? rootEnvPath : undefined });
+}
 
 /**
  * Secrets and machine-level settings.
@@ -18,7 +38,6 @@ const envSchema = z.object({
   DATABASE_URL: z.string().default('file:./data/usf.db'),
 
   TRADING_MODE: z.enum(['paper', 'live']).default('paper'),
-  LIVE_TRADING_CONFIRMED: z.string().optional(),
 
   SOLANA_RPC_URL: z.string().url().default('https://api.mainnet-beta.solana.com'),
   SOLANA_RPC_API_KEY: z.string().optional(),
@@ -34,9 +53,6 @@ const envSchema = z.object({
 });
 
 export type Env = z.infer<typeof envSchema>;
-
-/** The exact phrase that arms live trading. Anything else keeps it off. */
-export const LIVE_CONFIRMATION_PHRASE = 'I_UNDERSTAND_LIVE_TRADING_RISK';
 
 let cached: Env | null = null;
 
@@ -56,15 +72,6 @@ export function resetEnvCache(): void {
   cached = null;
 }
 
-/**
- * Live trading needs BOTH the config set to live AND the environment phrase.
- * Two independent switches means neither a stray config edit nor a stray env
- * var can start spending real money on its own.
- */
-export function isLiveArmed(env = getEnv()): boolean {
-  return env.LIVE_TRADING_CONFIRMED === LIVE_CONFIRMATION_PHRASE;
-}
-
 export function hasWallet(env = getEnv()): boolean {
   return typeof env.WALLET_PRIVATE_KEY === 'string' && env.WALLET_PRIVATE_KEY.length > 0;
 }
@@ -72,7 +79,6 @@ export function hasWallet(env = getEnv()): boolean {
 /** Safe to serve over the API: presence only, never a value. */
 export interface EnvReport {
   nodeEnv: string;
-  liveArmed: boolean;
   walletConfigured: boolean;
   providers: Record<string, boolean>;
 }
@@ -80,7 +86,6 @@ export interface EnvReport {
 export function describeEnv(env = getEnv()): EnvReport {
   return {
     nodeEnv: env.NODE_ENV,
-    liveArmed: isLiveArmed(env),
     walletConfigured: hasWallet(env),
     providers: {
       solanaRpc: Boolean(env.SOLANA_RPC_URL),

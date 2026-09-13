@@ -1,7 +1,9 @@
 import type { ConfigService } from '../config/config-service.js';
 import type { Chain, TokenMarketSnapshot } from '../core/types.js';
+import type { DecisionLog } from '../observability/decision-log.js';
 import type { MarketDataProvider } from '../providers/interfaces.js';
 import type { TokenRepository } from './token-repository.js';
+import { checkMarketSnapshot } from './sanity.js';
 
 /**
  * Discovery and refresh.
@@ -16,11 +18,12 @@ export class MarketService {
     private readonly provider: MarketDataProvider,
     private readonly repo: TokenRepository,
     private readonly config: ConfigService,
+    private readonly log: DecisionLog,
   ) {}
 
   /**
    * The shared candidate list. Search results and new pairs, de-duplicated,
-   * filtered by the discovery liquidity floor and capped.
+   * sanity-checked, filtered by the discovery liquidity floor and capped.
    */
   async discover(chain: Chain = 'solana'): Promise<TokenMarketSnapshot[]> {
     const cfg = this.config.get().discovery;
@@ -32,6 +35,23 @@ export class MarketService {
     const byAddress = new Map<string, TokenMarketSnapshot>();
     for (const snapshot of [...searched, ...fresh]) {
       if (snapshot.liquidityUsd < cfg.minLiquidityUsd) continue;
+
+      // A search endpoint with no sanity checking of its own will happily
+      // hand back an impostor "USDC" or a feed row with a trillion-dollar
+      // market cap on $20 of volume. Catch it here, once, rather than trust
+      // every downstream stage to notice.
+      const bad = checkMarketSnapshot(snapshot);
+      if (bad) {
+        this.log.record({
+          level: 'warn',
+          category: 'security',
+          tokenAddress: snapshot.address,
+          message: `Discarded ${snapshot.symbol || snapshot.address.slice(0, 8)} at ingestion: ${bad.message}`,
+          payload: { code: bad.code, snapshot },
+        });
+        continue;
+      }
+
       // Keep whichever copy has the deeper pool; the two feeds can disagree.
       const existing = byAddress.get(snapshot.address);
       if (!existing || snapshot.liquidityUsd > existing.liquidityUsd) {

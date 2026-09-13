@@ -3,6 +3,36 @@ import type { FastifyInstance } from 'fastify';
 import type { App } from '../../app.js';
 import { agentRuns, signals } from '../../db/schema.js';
 
+/**
+ * The provider a given agent cannot function without, and why. Not every
+ * agent needs one: hot_trade and hidden_gem work off market data plus
+ * whatever security and social data happens to be available, degrading their
+ * *quality* rather than going idle. These three go idle entirely without
+ * their provider, which is a different, more visible thing worth surfacing
+ * as "degraded" rather than the plain "armed" every other enabled agent gets.
+ */
+function requiredProvider(name: string, app: App): { ok: boolean; reason: string } | null {
+  switch (name) {
+    case 'copy_trade':
+      return {
+        ok: app.providers.blockchain.isConfigured(),
+        reason: 'No blockchain provider is configured, so followed wallets cannot be read.',
+      };
+    case 'social':
+      return {
+        ok: app.providers.social.isConfigured(),
+        reason: 'No social data provider is configured, so nothing can be refreshed.',
+      };
+    case 'small_market_cap':
+      return {
+        ok: app.providers.security.isConfigured(),
+        reason: 'No on-chain security provider is configured, and this agent refuses to trade without holder data.',
+      };
+    default:
+      return null;
+  }
+}
+
 export async function registerAgentRoutes(server: FastifyInstance, app: App): Promise<void> {
   server.get('/agents', async () => {
     const status = app.scheduler.status();
@@ -27,10 +57,13 @@ export async function registerAgentRoutes(server: FastifyInstance, app: App): Pr
         .all();
 
       const scored = recent.filter((r) => r.avgScore != null);
+      const required = requiredProvider(name, app);
       return {
         id: name,
         bucket: agent.bucket,
         enabled: agent.isEnabled(),
+        degraded: required ? !required.ok : false,
+        degradedReason: required && !required.ok ? required.reason : null,
         running: job?.running ?? false,
         intervalSec: Math.round(agent.intervalMs() / 1000),
         lastRunAt: lastRun?.startedAt ?? null,

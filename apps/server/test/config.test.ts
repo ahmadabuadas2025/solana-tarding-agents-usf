@@ -83,7 +83,7 @@ describe('configuration', () => {
     }
   });
 
-  it('keeps live mode inert without the environment confirmation', async () => {
+  it('keeps live mode inert without a configured wallet', async () => {
     const app = makeTestApp();
     try {
       app.config.update({ mode: 'live' });

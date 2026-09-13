@@ -52,20 +52,29 @@ export class SmallCapAgent extends BaseAgent {
     let rejected = 0;
 
     for (const token of candidates) {
-      if (!this.screen(token, cfg, now).pass) {
+      const screened = this.screen(token, cfg, now);
+      if (!screened.pass) {
         rejected += 1;
+        this.logRejection(token, screened.reason ?? 'failed the structural screen');
         continue;
       }
 
       const security = await this.security.assess(token.address, token);
       if (security.verdict === 'reject') {
         rejected += 1;
+        this.logRejection(token, security.flags[0]?.message ?? 'failed security checks', {
+          securityScore: security.score,
+        });
         continue;
       }
       // The agent's own floor, above the global one. A small cap that only
       // just scrapes past the general gate is not good enough here.
       if (security.score < cfg.minSecurityScore) {
         rejected += 1;
+        this.logRejection(
+          token,
+          `security score ${security.score.toFixed(0)} is below this agent's own ${cfg.minSecurityScore} floor`,
+        );
         continue;
       }
 
@@ -77,23 +86,18 @@ export class SmallCapAgent extends BaseAgent {
       // situation this agent exists to avoid, so it declines rather than guesses.
       if (!onChain) {
         rejected += 1;
+        this.logRejection(token, 'no on-chain holder data available, and this agent will not trade blind');
         continue;
       }
 
       const concentration = sum(onChain.topHolderShares.slice(0, 10)) * 100;
       if (concentration > cfg.maxWalletConcentrationPct) {
         rejected += 1;
-        this.deps.log.record({
-          level: 'debug',
-          category: 'signal',
-          agent: this.id,
-          tokenAddress: token.address,
-          message: `Skipped ${token.symbol}: top wallets hold ${concentration.toFixed(1)}%`,
-        });
+        this.logRejection(token, `top ten wallets hold ${concentration.toFixed(1)}% of supply`);
         continue;
       }
 
-      const social = await this.social.getSnapshot(token.address, token.symbol);
+      const social = await this.social.getSnapshot(token.address, token.symbol, token.name);
       const smart = this.smartMoney.countsFor(token.address, now - 7 * 24 * 60 * 60 * 1000);
 
       const score = this.scoring.score(
@@ -116,11 +120,17 @@ export class SmallCapAgent extends BaseAgent {
 
       if (score.overall < cfg.minScore) {
         rejected += 1;
+        this.logRejection(token, `score ${score.overall.toFixed(0)} is below the ${cfg.minScore} floor`);
         continue;
       }
       const confidence = this.confidenceFrom(score, cfg.minScore);
       if (confidence < cfg.minConfidence) {
         rejected += 1;
+        this.logRejection(
+          token,
+          `confidence ${confidence.toFixed(2)} is below the ${cfg.minConfidence} floor`,
+          { score: score.overall },
+        );
         continue;
       }
 

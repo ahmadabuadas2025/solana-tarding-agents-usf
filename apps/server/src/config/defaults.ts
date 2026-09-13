@@ -85,7 +85,10 @@ export const DEFAULT_CONFIG: TradingConfig = {
     maxVolumeToLiquidityRatio: 40,
     maxBuySellImbalance: 12,
     cacheTtlSec: 600,
-    failClosed: true,
+    // Live mode ignores this and always fails closed (see security-agent.ts).
+    // Paper mode honours it, and defaults to false so an unreachable provider
+    // degrades the score instead of silently rejecting every token.
+    failClosed: false,
   },
   execution: {
     takerFeeBps: 30,
@@ -178,7 +181,9 @@ export const DEFAULT_CONFIG: TradingConfig = {
       spikeMultiple: 3,
       maxSpamRatio: 0.5,
       cacheTtlSec: 1_800,
-      sources: ['lunarcrush'],
+      // LunarCrush layers on top of the news feed when LUNARCRUSH_API_KEY is
+      // set; the news feed itself needs no key and is always active.
+      sources: ['lunarcrush', 'news-feed'],
     },
   },
   lists: {

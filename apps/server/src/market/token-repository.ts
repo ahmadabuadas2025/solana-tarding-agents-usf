@@ -2,6 +2,7 @@ import { desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Chain, TokenMarketSnapshot } from '../core/types.js';
 import type { Db } from '../db/client.js';
 import { tokens } from '../db/schema.js';
+import { checkMarketSnapshot } from './sanity.js';
 
 /**
  * Token storage and history.
@@ -91,6 +92,24 @@ export class TokenRepository {
     return (row?.marketSnapshot as TokenMarketSnapshot | null) ?? null;
   }
 
+  /**
+   * Resolve a bare ticker to a tracked token's address, case-insensitively.
+   * Used to turn a trending symbol (all a social or news feed can name) into
+   * something the rest of the system can actually look up. Several tokens can
+   * share a symbol; the most recently seen one is the reasonable guess.
+   */
+  findBySymbol(symbol: string): string | null {
+    if (!symbol) return null;
+    const row = this.db
+      .select({ address: tokens.address })
+      .from(tokens)
+      .where(sql`lower(${tokens.symbol}) = lower(${symbol})`)
+      .orderBy(desc(tokens.lastSeenAt))
+      .limit(1)
+      .get();
+    return row?.address ?? null;
+  }
+
   getMany(addresses: string[]): Map<string, TokenMarketSnapshot> {
     if (addresses.length === 0) return new Map();
     const rows = this.db.select().from(tokens).where(inArray(tokens.address, addresses)).all();
@@ -124,6 +143,26 @@ export class TokenRepository {
     const cutoff = Date.now() - olderThanMs;
     const result = this.db.run(sql`DELETE FROM tokens WHERE last_seen_at < ${cutoff}`);
     return Number(result.changes ?? 0);
+  }
+
+  /**
+   * Sweep out rows that fail the ingestion sanity checks.
+   *
+   * `discover()` keeps new garbage from ever being written, but it cannot
+   * touch what is already sitting in the table from before that check
+   * existed (or from a row nothing has refreshed since). This is that
+   * cleanup, safe to call repeatedly - housekeeping runs it on its own
+   * schedule so the table self-heals rather than needing a one-off fix.
+   */
+  removeImplausible(): number {
+    const rows = this.db.select({ address: tokens.address, marketSnapshot: tokens.marketSnapshot }).from(tokens).all();
+    const bad = rows
+      .filter((row) => checkMarketSnapshot(row.marketSnapshot as unknown as TokenMarketSnapshot) != null)
+      .map((row) => row.address);
+    if (bad.length === 0) return 0;
+    this.db.run(sql`DELETE FROM tokens WHERE address IN (${sql.join(bad.map((a) => sql`${a}`), sql`, `)})`);
+    for (const address of bad) this.history.delete(address);
+    return bad.length;
   }
 
   /** Chain of the tokens this repository tracks. Single-chain for now. */

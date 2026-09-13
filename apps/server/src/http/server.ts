@@ -77,12 +77,12 @@ export async function createServer(app: App): Promise<FastifyInstance> {
    * not change, so they are cached hard. Vite already hashes the console's
    * bundle names, which makes them safe to cache hard too.
    */
-  const setCacheHeaders = (res: { setHeader(k: string, v: string): void }, path: string): void => {
+  const setCacheHeaders = (res: { header(k: string, v: string): void }, path: string): void => {
     if (/\.(mp4|webm|jpg|jpeg|png|webp|woff2?)$/i.test(path)) {
-      res.setHeader('cache-control', 'public, max-age=604800, immutable');
+      res.header('cache-control', 'public, max-age=604800, immutable');
       return;
     }
-    res.setHeader('cache-control', 'no-cache');
+    res.header('cache-control', 'no-cache');
   };
 
   if (existsSync(landing)) {
@@ -105,7 +105,7 @@ export async function createServer(app: App): Promise<FastifyInstance> {
       setHeaders: (res, path) => {
         // index.html points at the hashed bundles, so it must never be stale.
         if (path.endsWith('index.html')) {
-          res.setHeader('cache-control', 'no-cache');
+          res.header('cache-control', 'no-cache');
           return;
         }
         setCacheHeaders(res, path);

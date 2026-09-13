@@ -41,25 +41,50 @@ export function DecisionLog({ events }: { events: EventRow[] }) {
       {filtered.length === 0 ? (
         <Empty>Nothing logged in this category yet.</Empty>
       ) : (
-        filtered.map((event) => (
-          <div className="log-entry" key={event.id}>
-            <div className="log-head">
-              <span className="log-time">{time(event.createdAt)}</span>
-              <span className={`tag ${toneFor(event)}`}>{event.category}</span>
-              {event.agent && <span className="tag">{AGENT_LABELS[event.agent] ?? event.agent}</span>}
+        filtered.map((event, i) => {
+          // Events arrive newest first. A separator whenever the calendar day
+          // changes keeps yesterday's 8pm from reading like it sorts below
+          // today's 4pm - it doesn't, the log is fine, but "04:09:02 PM" with
+          // no date next to it looks exactly like that kind of bug.
+          const prev = filtered[i - 1];
+          const showDaySeparator = i === 0 || dayKey(event.createdAt) !== dayKey(prev!.createdAt);
+          return (
+            <div key={event.id}>
+              {showDaySeparator && <div className="log-day">{dayLabel(event.createdAt)}</div>}
+              <div className="log-entry">
+                <div className="log-head">
+                  <span className="log-time">{time(event.createdAt)}</span>
+                  <span className={`tag ${toneFor(event)}`}>{event.category}</span>
+                  {event.agent && <span className="tag">{AGENT_LABELS[event.agent] ?? event.agent}</span>}
+                </div>
+                <div className="log-msg">{event.message}</div>
+                {event.payload && Object.keys(event.payload).length > 0 && (
+                  <details>
+                    <summary>Show the numbers behind this</summary>
+                    <div className="log-payload">{format(event.payload)}</div>
+                  </details>
+                )}
+              </div>
             </div>
-            <div className="log-msg">{event.message}</div>
-            {event.payload && Object.keys(event.payload).length > 0 && (
-              <details>
-                <summary>Show the numbers behind this</summary>
-                <div className="log-payload">{format(event.payload)}</div>
-              </details>
-            )}
-          </div>
-        ))
+          );
+        })
       )}
     </Card>
   );
+}
+
+function dayKey(ts: number): string {
+  return new Date(ts).toDateString();
+}
+
+function dayLabel(ts: number): string {
+  const day = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (dayKey(ts) === dayKey(today.getTime())) return 'Today';
+  if (dayKey(ts) === dayKey(yesterday.getTime())) return 'Yesterday';
+  return day.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function toneFor(event: EventRow): string {

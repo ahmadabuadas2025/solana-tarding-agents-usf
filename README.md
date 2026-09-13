@@ -107,17 +107,15 @@ sign. It is never persisted or logged.
 
 ## Going live
 
-Live trading needs **two independent switches**, on purpose. Either one alone
-keeps the system on paper, so neither a stray config edit nor a stray
-environment variable can start spending real money by itself.
+Live trading needs a configured wallet. Nothing else is required:
 
 1. In `.env`:
    ```bash
-   TRADING_MODE=live
-   LIVE_TRADING_CONFIRMED=I_UNDERSTAND_LIVE_TRADING_RISK
    WALLET_PRIVATE_KEY=your_base58_key
    ```
-2. In the console, Settings, switch the mode to live.
+   Restart once so the key is picked up.
+2. In the console (the top corner button, or Overview), switch the mode to
+   live. This takes effect immediately, no further restart needed.
 
 `GET /api/status` reports `liveReady` and lists exactly what is still blocking
 it. If anything is missing, the system runs on paper and says so rather than
@@ -171,8 +169,12 @@ nothing, and that is the system working correctly.
 - **Paper by default**, and live needs both switches above.
 - **Security is a gate, not a score.** A critical contract flag is refused no
   matter how good the rest of the numbers look.
-- **Fails closed.** No security provider reachable means no trade, not an
-  assumption of safety.
+- **Fails closed in live mode, always.** No security provider reachable means
+  no trade, not an assumption of safety - a config mistake can never change
+  this. Paper mode defaults to degrading instead (a score penalty, not a
+  refusal) so the pipeline stays observable while a provider is being wired
+  up; `security.failClosed` switches that back to refuse-on-missing-data if
+  you want paper to match live exactly.
 - **The risk manager can veto anything** from any agent, and shrinks an
   oversized trade rather than refusing it.
 - **Kill switch** stops new positions instantly. It deliberately does not

@@ -92,7 +92,12 @@ export interface DexProvider extends Provider {
 }
 
 export interface SocialDataProvider extends Provider {
-  getSocialSnapshot(symbol: string, address: string): Promise<SocialSnapshot | null>;
+  /**
+   * `name` is optional and provider-specific: a headline-matching provider
+   * (the news feed) needs it, because prose almost never uses a bare ticker,
+   * while an aggregator with its own per-asset lookup (LunarCrush) ignores it.
+   */
+  getSocialSnapshot(symbol: string, address: string, name?: string): Promise<SocialSnapshot | null>;
   /** Symbols currently trending, strongest first. */
   getTrending(limit: number): Promise<Array<{ symbol: string; address: string | null }>>;
 }

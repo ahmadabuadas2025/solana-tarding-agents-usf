@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  api, type ActivityResponse, type AgentRow, type Allocations, type ConfigResponse, type EventRow,
-  type ListEntry, type Portfolio, type PositionRow, type Status, type TokenRow, type TradeRow,
-  type TradeSummary,
+  allAgentsPatch, api, type ActivityResponse, type AgentRow, type Allocations, type ConfigResponse,
+  type EventRow, type ListEntry, type Portfolio, type PositionRow, type Status, type TokenRow,
+  type TradeRow, type TradeSummary,
 } from './api';
 import { BrandMark, duration } from './ui';
 import { Overview } from './panels/Overview';
@@ -39,6 +39,7 @@ export default function App() {
   const [lists, setLists] = useState<{ blacklist: ListEntry[]; whitelist: ListEntry[] } | null>(null);
   const [activity, setActivity] = useState<ActivityResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyAgent, setBusyAgent] = useState<string | null>(null);
 
@@ -51,6 +52,7 @@ export default function App() {
       setStatus(s); setPortfolio(p); setPositions(pos); setAgents(a); setTokens(t);
       setTrades(tr); setSummary(sum); setEvents(ev); setConfig(cfg); setLists(ls); setActivity(act);
       setError(null);
+      setLastGoodAt(Date.now());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reach the server.');
     }
@@ -63,6 +65,15 @@ export default function App() {
     const timer = setInterval(() => void refresh(), 8_000);
     return () => clearInterval(timer);
   }, [refresh]);
+
+  // A toast that never goes away is not a toast, it is a fixture. Five
+  // seconds is enough to read a one-line confirmation; an error stays because
+  // the user asked for it by clicking something, so it deserves a re-read.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 5_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const act = useCallback(
     async (fn: () => Promise<unknown>, successMessage?: string) => {
@@ -78,7 +89,8 @@ export default function App() {
   );
 
   const mode = status?.mode ?? 'paper';
-  const killed = status?.killSwitch ?? false;
+  const agentsAllOn = agents.length > 0 && agents.every((a) => a.enabled);
+  const agentsAllOff = agents.length > 0 && agents.every((a) => !a.enabled);
 
   return (
     <div className="shell">
@@ -105,36 +117,63 @@ export default function App() {
           <h1>{TABS.find(([id]) => id === tab)?.[1]}</h1>
           <div className="row">
             <span className={`pill ${mode}`}>{mode} mode</span>
-            {killed && <span className="pill danger">kill switch on</span>}
+            {error && <span className="pill danger">disconnected</span>}
+            <button
+              className={`btn ${mode === 'live' ? '' : 'primary'}`}
+              // Not gated on liveReady: preflight() checks the *current*
+              // stored mode, so it reports "not ready" right up until the
+              // switch is made - it can never green-light the click that
+              // would make it true. It is still worth knowing about, so it
+              // drives the tooltip; the wallet/blockchain checks below do the
+              // actual gating.
+              disabled={mode === 'paper' && !status?.wallet.address}
+              title={
+                mode === 'paper' && !status?.wallet.address
+                  ? 'Add a valid WALLET_PRIVATE_KEY to .env and restart once first.'
+                  : undefined
+              }
+              onClick={() => {
+                const next = mode === 'paper' ? 'live' : 'paper';
+                void act(async () => {
+                  const result = await api.setMode(next);
+                  if (result.effectiveMode !== result.requestedMode) {
+                    throw new Error(
+                      `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
+                        result.blockers.join(' '),
+                    );
+                  }
+                }, `Now running on ${next}.`);
+              }}
+            >
+              {mode === 'paper' ? 'Go live' : 'Switch to paper'}
+            </button>
             <button
               className="btn"
-              onClick={() => act(() => api.setKillSwitch(!killed), killed ? 'Trading may resume.' : 'No new positions will be opened.')}
+              disabled={agentsAllOn}
+              onClick={() => void act(() => api.patchConfig(allAgentsPatch(agents, true)), 'Agents running.')}
             >
-              {killed ? 'Release kill switch' : 'Kill switch'}
+              Run agents
             </button>
             <button
               className="btn ghost"
-              onClick={() => {
-                if (confirm('Close every open position at the current mark?')) {
-                  void act(() => api.closeAll('Closed by hand from the dashboard.'), 'Positions closed.');
-                }
-              }}
+              disabled={agentsAllOff}
+              onClick={() => void act(() => api.patchConfig(allAgentsPatch(agents, false)), 'Agents stopped.')}
             >
-              Close all
+              Stop agents
             </button>
           </div>
         </div>
 
-        {error && <div className="banner bad">{error}</div>}
-        {notice && (
-          <div className="banner warn" onClick={() => setNotice(null)} role="status">
-            {notice} <span className="faint">(click to dismiss)</span>
+        {error && (
+          <div className="banner bad">
+            Cannot reach the server: {error}
+            {lastGoodAt && ` Showing data from ${duration(Date.now() - lastGoodAt)} ago.`}
           </div>
         )}
         {config?.liveRequestedButNotArmed && (
           <div className="banner warn">
-            Live mode is set in the configuration, but the environment has not armed it, so paper mode
-            is still in force. Set LIVE_TRADING_CONFIRMED and a wallet key in your .env file to go live.
+            Live mode is set in the configuration, but no wallet key is configured, so paper mode is
+            still in force. Add WALLET_PRIVATE_KEY to your .env file and restart to go live.
           </div>
         )}
         {status && !status.wallet.configured && mode === 'live' && (
@@ -142,7 +181,26 @@ export default function App() {
         )}
 
         {tab === 'overview' && (
-          <Overview portfolio={portfolio} positions={positions} status={status} summary={summary} />
+          <Overview
+            portfolio={portfolio}
+            positions={positions}
+            status={status}
+            summary={summary}
+            config={config}
+            agents={agents}
+            onPatch={(patch) => act(() => api.patchConfig(patch), 'Settings saved.')}
+            onMode={(mode) =>
+              act(async () => {
+                const result = await api.setMode(mode);
+                if (result.effectiveMode !== result.requestedMode) {
+                  throw new Error(
+                    `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
+                      result.blockers.join(' '),
+                  );
+                }
+              }, `Now running on ${mode}.`)
+            }
+          />
         )}
         {tab === 'agents' && (
           <Agents
@@ -171,26 +229,19 @@ export default function App() {
           <Settings
             data={config}
             lists={lists}
-            status={status}
-            message={notice}
             onPatch={(patch) => act(() => api.patchConfig(patch), 'Settings saved.')}
             onAllocations={(a: Allocations) => act(() => api.setAllocations(a), 'Allocation saved.')}
             onFund={(amount) => act(() => api.fund(amount), 'Paper balance updated.')}
             onRemoveList={(list, address) => act(() => api.removeFromList(list, address), 'Removed.')}
-            onMode={(mode) =>
-              act(async () => {
-                const result = await api.setMode(mode);
-                if (result.effectiveMode !== result.requestedMode) {
-                  throw new Error(
-                    `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
-                      result.blockers.join(' '),
-                  );
-                }
-              }, `Now running on ${mode}.`)
-            }
           />
         )}
       </main>
+
+      {notice && (
+        <div className="toast" onClick={() => setNotice(null)} role="status">
+          {notice} <span className="faint">(click to dismiss)</span>
+        </div>
+      )}
     </div>
   );
 }

@@ -201,7 +201,7 @@ describe('live execution abstraction', () => {
     try {
       const preflight = app.liveExecutor.preflight();
       expect(preflight.ok).toBe(false);
-      expect(preflight.problems.join(' ')).toMatch(/not set to live mode|LIVE_TRADING_CONFIRMED|wallet/i);
+      expect(preflight.problems.join(' ')).toMatch(/not set to live mode|wallet/i);
     } finally {
       await app.shutdown();
     }
@@ -213,8 +213,8 @@ describe('live execution abstraction', () => {
     try {
       app.config.update({ mode: 'live' });
       expect(app.config.get().mode).toBe('live');
-      // The environment has no confirmation phrase, so the effective mode
-      // stays paper and nothing real can be sent.
+      // No wallet is configured, so the effective mode stays paper and
+      // nothing real can be sent.
       expect(app.config.effectiveMode()).toBe('paper');
       expect(app.config.isLiveRequestedButNotArmed()).toBe(true);
 

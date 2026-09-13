@@ -56,6 +56,7 @@ export class HotTradeAgent extends BaseAgent {
       const verdict = this.screen(token, cfg, now);
       if (!verdict.pass) {
         rejected += 1;
+        this.logRejection(token, verdict.reason ?? 'failed the structural screen');
         continue;
       }
 
@@ -64,11 +65,14 @@ export class HotTradeAgent extends BaseAgent {
       const security = await this.security.assess(token.address, token);
       if (security.verdict === 'reject') {
         rejected += 1;
+        this.logRejection(token, security.flags[0]?.message ?? 'failed security checks', {
+          securityScore: security.score,
+        });
         continue;
       }
 
       // 9. Score.
-      const social = await this.social.getSnapshot(token.address, token.symbol);
+      const social = await this.social.getSnapshot(token.address, token.symbol, token.name);
       const smart = this.smartMoney.countsFor(token.address, now - 24 * 60 * 60 * 1000);
       const score = this.scoring.score(
         token.address,
@@ -92,11 +96,17 @@ export class HotTradeAgent extends BaseAgent {
       // agent is silent about it beyond the run counters.
       if (score.overall < cfg.minScore) {
         rejected += 1;
+        this.logRejection(token, `score ${score.overall.toFixed(0)} is below the ${cfg.minScore} floor`);
         continue;
       }
       const confidence = this.confidenceFrom(score, cfg.minScore);
       if (confidence < cfg.minConfidence) {
         rejected += 1;
+        this.logRejection(
+          token,
+          `confidence ${confidence.toFixed(2)} is below the ${cfg.minConfidence} floor`,
+          { score: score.overall },
+        );
         continue;
       }
 

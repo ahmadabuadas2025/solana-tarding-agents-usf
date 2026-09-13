@@ -24,7 +24,7 @@ async function main(): Promise<void> {
 
   if (app.config.isLiveRequestedButNotArmed()) {
     app.logger.warn(
-      'Live mode is requested in config but LIVE_TRADING_CONFIRMED is not set, so paper mode is in force.',
+      'Live mode is requested in config but no wallet private key is configured, so paper mode is in force.',
     );
   }
 
@@ -46,7 +46,11 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
   // An unhandled rejection in an agent must be loud, not silent.
   process.on('unhandledRejection', (reason) => {
-    app.logger.error({ reason }, 'unhandled promise rejection');
+    if (reason instanceof Error) {
+      app.logger.error({ err: reason }, 'unhandled promise rejection');
+    } else {
+      app.logger.error({ reason }, 'unhandled promise rejection');
+    }
   });
 }
 

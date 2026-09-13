@@ -54,14 +54,19 @@ export class HiddenGemAgent extends BaseAgent {
     let rejected = 0;
 
     for (const token of candidates) {
-      if (!this.screen(token, cfg, now).pass) {
+      const screened = this.screen(token, cfg, now);
+      if (!screened.pass) {
         rejected += 1;
+        this.logRejection(token, screened.reason ?? 'failed the structural screen');
         continue;
       }
 
       const security = await this.security.assess(token.address, token);
       if (security.verdict === 'reject') {
         rejected += 1;
+        this.logRejection(token, security.flags[0]?.message ?? 'failed security checks', {
+          securityScore: security.score,
+        });
         continue;
       }
 
@@ -70,7 +75,7 @@ export class HiddenGemAgent extends BaseAgent {
       const onChain = this.securityProvider.isConfigured()
         ? await this.securityProvider.getOnChainInfo(token.address, token.chain).catch(() => null)
         : null;
-      const social = await this.social.getSnapshot(token.address, token.symbol);
+      const social = await this.social.getSnapshot(token.address, token.symbol, token.name);
       const smart = this.smartMoney.countsFor(token.address, now - 7 * 24 * 60 * 60 * 1000);
 
       const score = this.scoring.score(
@@ -93,11 +98,17 @@ export class HiddenGemAgent extends BaseAgent {
 
       if (score.overall < cfg.minScore) {
         rejected += 1;
+        this.logRejection(token, `score ${score.overall.toFixed(0)} is below the ${cfg.minScore} floor`);
         continue;
       }
       const confidence = this.confidenceFrom(score, cfg.minScore);
       if (confidence < cfg.minConfidence) {
         rejected += 1;
+        this.logRejection(
+          token,
+          `confidence ${confidence.toFixed(2)} is below the ${cfg.minConfidence} floor`,
+          { score: score.overall },
+        );
         continue;
       }
 

@@ -308,7 +308,16 @@ export interface BucketState {
   bucket: BucketId;
   allocationPct: number;
   allocatedUsd: number;
+  /**
+   * Raw, unspent cash sitting in the bucket. This is what the risk manager
+   * sizes trades against (it subtracts the cash buffer itself); it is not
+   * "safe to spend" on its own. `spendableUsd` is that number.
+   */
   availableUsd: number;
+  /** The `portfolio.cashBufferPct` slice of `availableUsd` held back from new trades. */
+  reservedUsd: number;
+  /** What is actually free to put into a new trade: `availableUsd - reservedUsd`. */
+  spendableUsd: number;
   investedUsd: number;
   unrealizedPnlUsd: number;
   realizedPnlUsd: number;
@@ -319,6 +328,10 @@ export interface PortfolioState {
   mode: TradingMode;
   totalValueUsd: number;
   cashUsd: number;
+  /** Sum of every bucket's cash buffer. Real equity, just not deployable yet. */
+  reservedUsd: number;
+  /** `cashUsd - reservedUsd`: what could actually go into a new trade right now. */
+  spendableUsd: number;
   investedUsd: number;
   unrealizedPnlUsd: number;
   realizedPnlUsd: number;

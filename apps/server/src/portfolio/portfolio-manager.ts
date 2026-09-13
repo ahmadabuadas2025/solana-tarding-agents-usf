@@ -155,6 +155,7 @@ export class PortfolioManager {
 
     const buckets: BucketState[] = [];
     let totalCash = 0;
+    let totalReserved = 0;
     let totalInvested = 0;
     let totalUnrealized = 0;
     let totalRealized = 0;
@@ -170,7 +171,17 @@ export class PortfolioManager {
           return acc + (mark * p.quantity - p.costBasisUsd);
         }, 0),
       );
+      // What this bucket is entitled to overall, cash plus what it has out.
+      const allocatedUsd = roundUsd(row.cashUsd + invested);
+      // The same cash buffer the risk manager holds back from new trades
+      // (risk-manager.ts), surfaced here so "available" on the dashboard
+      // means what it says rather than overstating what can actually be
+      // spent.
+      const reserved = roundUsd(
+        Math.min(row.cashUsd, (allocatedUsd * cfg.portfolio.cashBufferPct) / 100),
+      );
       totalCash += row.cashUsd;
+      totalReserved += reserved;
       totalInvested += invested;
       totalUnrealized += unrealized;
       totalRealized += row.realizedPnlUsd;
@@ -178,9 +189,10 @@ export class PortfolioManager {
       buckets.push({
         bucket,
         allocationPct: row.allocationPct,
-        // What this bucket is entitled to overall, cash plus what it has out.
-        allocatedUsd: roundUsd(row.cashUsd + invested),
+        allocatedUsd,
         availableUsd: roundUsd(row.cashUsd),
+        reservedUsd: reserved,
+        spendableUsd: roundUsd(Math.max(0, row.cashUsd - reserved)),
         investedUsd: invested,
         unrealizedPnlUsd: unrealized,
         realizedPnlUsd: roundUsd(row.realizedPnlUsd),
@@ -202,6 +214,8 @@ export class PortfolioManager {
       mode: this.config.effectiveMode(),
       totalValueUsd: totalValue,
       cashUsd: roundUsd(totalCash),
+      reservedUsd: roundUsd(totalReserved),
+      spendableUsd: roundUsd(Math.max(0, totalCash - totalReserved)),
       investedUsd: roundUsd(totalInvested),
       unrealizedPnlUsd: roundUsd(totalUnrealized),
       realizedPnlUsd: roundUsd(totalRealized),

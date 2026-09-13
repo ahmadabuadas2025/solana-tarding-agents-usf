@@ -1,13 +1,20 @@
-import { BUCKET_LABELS, type Portfolio, type PositionRow, type Status, type TradeSummary } from '../api';
+import {
+  AGENT_LABELS, BUCKET_LABELS, allAgentsPatch, type AgentRow, type ConfigResponse, type Portfolio,
+  type PositionRow, type Status, type TradeSummary,
+} from '../api';
 import { Card, Empty, Money, Pct, Stat, ago, price, shorten, usd } from '../ui';
 
 export function Overview({
-  portfolio, positions, status, summary,
+  portfolio, positions, status, summary, config, agents, onMode, onPatch,
 }: {
   portfolio: Portfolio | null;
   positions: PositionRow[];
   status: Status | null;
   summary: TradeSummary | null;
+  config: ConfigResponse | null;
+  agents: AgentRow[];
+  onMode: (mode: 'paper' | 'live') => void;
+  onPatch: (patch: unknown) => void;
 }) {
   if (!portfolio) return <Empty>Loading the portfolio…</Empty>;
 
@@ -36,10 +43,20 @@ export function Overview({
         />
         <Stat
           label="Available cash"
-          value={usd(portfolio.cashUsd)}
-          sub={`${usd(portfolio.investedUsd)} invested, drawdown ${portfolio.drawdownPct.toFixed(1)}%`}
+          value={usd(portfolio.spendableUsd)}
+          sub={
+            portfolio.reservedUsd > 0.01
+              ? `${usd(portfolio.reservedUsd)} held back as a buffer · ${usd(portfolio.investedUsd)} invested`
+              : `${usd(portfolio.investedUsd)} invested, drawdown ${portfolio.drawdownPct.toFixed(1)}%`
+          }
         />
       </div>
+
+      {config && (
+        <div className="section">
+          <ModeCard data={config} status={status} onMode={onMode} />
+        </div>
+      )}
 
       <div className="section">
         <Card title="The four buckets">
@@ -63,7 +80,7 @@ export function Overview({
                   </div>
                 </div>
                 <div className="num" style={{ width: 100 }}>{usd(bucket.allocatedUsd)}</div>
-                <div className="num" style={{ width: 90 }}>{usd(bucket.availableUsd)}</div>
+                <div className="num" style={{ width: 90 }}>{usd(bucket.spendableUsd)}</div>
                 <div className="num" style={{ width: 90 }}><Money value={pnl} /></div>
               </div>
             );
@@ -142,7 +159,140 @@ export function Overview({
           </Card>
         </div>
       )}
+
+      <div className="section">
+        <AgentSwitch agents={agents} onPatch={onPatch} />
+      </div>
     </>
+  );
+}
+
+/**
+ * One switch for every trading agent.
+ *
+ * It does not touch the scheduler: mark-to-market and housekeeping keep
+ * running either way, so a stopped position is still marked and its stops
+ * and targets still fire. This only stops new scans from starting, which is
+ * what "stop the agent" means from the outside.
+ */
+function AgentSwitch({ agents, onPatch }: { agents: AgentRow[]; onPatch: (patch: unknown) => void }) {
+  if (agents.length === 0) return null;
+
+  const allOn = agents.every((a) => a.enabled);
+  const allOff = agents.every((a) => !a.enabled);
+  const state: 'on' | 'off' | 'mixed' = allOn ? 'on' : allOff ? 'off' : 'mixed';
+  const running = agents.filter((a) => a.enabled).length;
+
+  const setAll = (enabled: boolean) => onPatch(allAgentsPatch(agents, enabled));
+
+  return (
+    <Card
+      title="Agents"
+      action={
+        <span className={`tag ${state === 'on' ? 'ok' : state === 'mixed' ? 'warn' : 'bad'}`}>
+          {state === 'on' ? 'all running' : state === 'off' ? 'all stopped' : `${running}/${agents.length} running`}
+        </span>
+      }
+    >
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div>
+          <div style={{ fontWeight: 600, marginBottom: 3 }}>
+            {state === 'off' ? 'Agents are stopped' : 'Agents are running'}
+          </div>
+          <div className="dim" style={{ fontSize: 13 }}>
+            {state === 'off'
+              ? 'No agent will scan for new signals. Open positions are still marked and their stops still fire.'
+              : state === 'mixed'
+                ? 'Some agents are off. Flip the switch to bring every agent to the same state.'
+                : `${agents.map((a) => AGENT_LABELS[a.id] ?? a.id).join(', ')} are all armed.`}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={state === 'on'}
+          aria-label={state === 'off' ? 'Run all agents' : 'Stop all agents'}
+          className={`switch ${state}`}
+          onClick={() => setAll(state !== 'on')}
+        >
+          <i />
+        </button>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Paper and live.
+ *
+ * A wallet key is the only thing that arms live trading. Set the mode here (or
+ * with the button in the top corner) and it takes effect immediately: no
+ * environment edit, no restart.
+ */
+function ModeCard({
+  data, status, onMode,
+}: { data: ConfigResponse; status: Status | null; onMode: (m: 'paper' | 'live') => void }) {
+  const effective = data.effectiveMode;
+  const configured = data.config.mode;
+  const blockers = status?.liveBlockers ?? [];
+  const wallet = status?.wallet;
+
+  return (
+    <Card
+      title="Trading mode"
+      action={<span className={`tag ${effective === 'live' ? 'bad' : 'ok'}`}>running on {effective}</span>}
+    >
+      {configured !== effective && (
+        <div className="banner warn" style={{ marginBottom: 14 }}>
+          The configuration asks for <b>{configured}</b>, but the system is running on <b>{effective}</b>.
+          The blockers below are why.
+        </div>
+      )}
+
+      <div style={{ marginBottom: 16 }}>
+        <div className="stat-label">Wallet</div>
+        <div className="mono" style={{ fontSize: 13, wordBreak: 'break-all' }}>
+          {wallet?.address ? (
+            wallet.address
+          ) : (
+            <span className="dim">Not configured. Add WALLET_PRIVATE_KEY to .env and restart once to enable live trading.</span>
+          )}
+        </div>
+        {wallet?.error && <div className="down" style={{ fontSize: 12, marginTop: 5 }}>{wallet.error}</div>}
+      </div>
+
+      {blockers.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <div className="stat-label">Still blocking live trading</div>
+          <ul style={{ margin: '6px 0 0', paddingLeft: 20, color: 'var(--text-dim)', fontSize: 13.5 }}>
+            {blockers.map((b) => <li key={b}>{b}</li>)}
+          </ul>
+        </div>
+      )}
+
+      <div className="row">
+        <button
+          className={`btn ${effective === 'paper' ? 'primary' : ''}`}
+          disabled={configured === 'paper'}
+          onClick={() => onMode('paper')}
+        >
+          Use paper money
+        </button>
+        <button
+          className="btn"
+          // Not gated on `ready`: preflight() checks the mode that is
+          // currently configured, so it reports "not ready" right up until
+          // this switch is made and can never green-light the click that
+          // would make it true. A missing wallet is the one thing that
+          // actually should block the click.
+          disabled={configured === 'live' || !wallet?.address}
+          title={!wallet?.address ? 'Add a valid WALLET_PRIVATE_KEY to .env and restart once first.' : undefined}
+          onClick={() => onMode('live')}
+        >
+          Switch to my live wallet
+        </button>
+      </div>
+    </Card>
   );
 }
 

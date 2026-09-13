@@ -120,14 +120,28 @@ export class SecurityAgent {
 
     // Without on-chain data the authority and holder rules simply cannot run,
     // so a clean sheet here means "we did not look", not "it is safe".
+    //
+    // Missing *data* is not a failed *check*, and the two must not be
+    // conflated: a live mint or freeze authority is a real flaw and stays
+    // `critical` in every mode via its own rule, unaffected by this branch.
+    // This branch only covers the provider being unreachable, and live mode
+    // always fails closed on that regardless of the stored setting — a config
+    // mistake must not be able to fail live trading open. Paper mode honours
+    // `cfg.failClosed` so the pipeline stays observable while a provider is
+    // being wired up, without ever touching the live path.
     const degraded = providerFailed;
     if (degraded) {
+      // The configured mode, not effectiveMode(): live must fail closed the
+      // instant the config asks for it, not only once a wallet also happens
+      // to be armed. Nothing about missing data should ever depend on that.
+      const failClosed = this.config.get().mode === 'live' ? true : cfg.failClosed;
       flags.push({
         code: 'SECURITY_DATA_UNAVAILABLE',
-        severity: cfg.failClosed ? 'critical' : 'medium',
-        message: cfg.failClosed
+        severity: failClosed ? 'critical' : 'medium',
+        message: failClosed
           ? 'On-chain security data is unavailable, so the token is refused rather than assumed safe.'
-          : 'On-chain security data is unavailable; contract checks could not run.',
+          : 'On-chain security data is unavailable; contract checks could not run. Continuing in paper ' +
+            'mode with a score penalty rather than a hard refusal.',
         evidence: { provider: this.provider.name, configured: this.provider.isConfigured() },
       });
     }

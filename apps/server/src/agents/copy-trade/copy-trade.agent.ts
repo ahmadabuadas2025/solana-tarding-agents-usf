@@ -112,12 +112,18 @@ export class CopyTradeAgent extends BaseAgent {
       // Only follow entries. Exits are handled by mirrorExits below, which
       // closes positions rather than opening them.
       if (trade.side !== 'buy') continue;
+      const candidate = { address: trade.tokenAddress, symbol: '' };
       if (now - trade.timestamp > cfg.maxTradeAgeSec * 1_000) {
         rejected += 1;
+        this.logRejection(candidate, `the leader's trade is older than ${cfg.maxTradeAgeSec}s`);
         continue;
       }
       if (trade.amountUsd < cfg.minTradeUsdToCopy) {
         rejected += 1;
+        this.logRejection(
+          candidate,
+          `leader only traded $${trade.amountUsd.toFixed(2)}, below the $${cfg.minTradeUsdToCopy} floor to copy`,
+        );
         continue;
       }
       // One signal per token per run, however many leaders piled in.
@@ -126,22 +132,31 @@ export class CopyTradeAgent extends BaseAgent {
       const traderScore = scoresByWallet.get(trade.wallet);
       if (!traderScore || traderScore.overall < cfg.minTraderScore) {
         rejected += 1;
+        this.logRejection(
+          candidate,
+          `leader wallet ${shorten(trade.wallet)} scores ${(traderScore?.overall ?? 0).toFixed(0)}, ` +
+            `below the ${cfg.minTraderScore} floor`,
+        );
         continue;
       }
 
       const token = await this.market.getOne(trade.tokenAddress);
       if (!token || token.priceUsd <= 0) {
         rejected += 1;
+        this.logRejection(candidate, 'no usable market price for this token');
         continue;
       }
 
       const security = await this.security.assess(token.address, token);
       if (security.verdict === 'reject') {
         rejected += 1;
+        this.logRejection(token, security.flags[0]?.message ?? 'failed security checks', {
+          securityScore: security.score,
+        });
         continue;
       }
 
-      const social = await this.social.getSnapshot(token.address, token.symbol);
+      const social = await this.social.getSnapshot(token.address, token.symbol, token.name);
       const smart = this.smartMoney.countsFor(token.address, now - 7 * 24 * 60 * 60 * 1000);
       const score = this.scoring.score(
         token.address,
@@ -163,11 +178,17 @@ export class CopyTradeAgent extends BaseAgent {
 
       if (score.overall < cfg.minScore) {
         rejected += 1;
+        this.logRejection(token, `score ${score.overall.toFixed(0)} is below the ${cfg.minScore} floor`);
         continue;
       }
       const confidence = this.confidenceFrom(score, cfg.minScore);
       if (confidence < cfg.minConfidence) {
         rejected += 1;
+        this.logRejection(
+          token,
+          `confidence ${confidence.toFixed(2)} is below the ${cfg.minConfidence} floor`,
+          { score: score.overall },
+        );
         continue;
       }
 

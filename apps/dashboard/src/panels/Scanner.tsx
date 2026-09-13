@@ -45,7 +45,12 @@ export function Scanner({
     >
       {filtered.length === 0 ? (
         <Empty>
-          No tokens yet. The agents populate this as they scan, or press Scan now on the Agents page.
+          {tokens.length === 0
+            ? 'No tokens yet. The agents populate this as they scan, or press Scan now on the Agents page.'
+            : onlyScored
+              ? `${tokens.length} token${tokens.length === 1 ? '' : 's'} tracked, but none have a score yet. ` +
+                'Scoring happens when an agent actually evaluates a token as a candidate, not on discovery alone.'
+              : `No token matches "${query}".`}
         </Empty>
       ) : (
         <div className="scroll-x">

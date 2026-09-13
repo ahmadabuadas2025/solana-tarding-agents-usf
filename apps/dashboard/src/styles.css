@@ -237,6 +237,39 @@ button.btn:disabled { opacity: 0.45; cursor: not-allowed; }
   button.btn { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
 }
 
+/* The master run/stop switch on the Overview page. A real toggle, not a
+   button, because it represents a persistent state (agents on or off)
+   rather than a one-shot action. */
+.switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-bright);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.22s var(--ease), border-color 0.22s var(--ease);
+}
+.switch > i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: transform 0.22s var(--ease), background 0.22s var(--ease);
+}
+.switch.on { background: rgba(63, 217, 160, 0.15); border-color: rgba(63, 217, 160, 0.5); }
+.switch.on > i { transform: translateX(20px); background: var(--up); }
+.switch.mixed { background: rgba(255, 180, 84, 0.12); border-color: rgba(255, 180, 84, 0.45); }
+.switch.mixed > i { transform: translateX(10px); background: var(--warn); }
+.switch:disabled, .switch.disabled { opacity: 0.5; cursor: not-allowed; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
 input[type='number'], input[type='text'], select {
   font: inherit;
   font-family: var(--mono);
@@ -271,8 +304,45 @@ label { display: block; }
 .banner.warn { border-color: rgba(255,180,84,0.4); background: rgba(255,180,84,0.08); color: #ffd9a8; }
 .banner.bad { border-color: rgba(255,92,122,0.45); background: rgba(255,92,122,0.09); color: #ffc2cd; }
 
+/* A confirmation toast. Fixed and overlaid on purpose: a notice that pushes
+   the page down can shove a safety control (the mode switch, the agent
+   run/stop buttons) out of the viewport, which is worse than the notice not
+   being seen at all. It auto-dismisses (see App.tsx) so it never becomes a
+   permanent fixture either. */
+.toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 50;
+  max-width: min(420px, calc(100vw - 40px));
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  border: 1px solid rgba(255, 180, 84, 0.4);
+  background: #1b1f36;
+  color: #ffd9a8;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  animation: toast-in 0.22s var(--ease);
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .empty { padding: 34px 16px; text-align: center; color: var(--text-faint); font-size: 13px; }
 
+.log-day {
+  margin-top: 14px;
+  padding-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  border-bottom: 1px solid var(--line-bright);
+}
+.log-day:first-child { margin-top: 0; }
 .log-entry { padding: 11px 0; border-bottom: 1px solid rgba(34,43,69,0.5); }
 .log-entry:last-child { border-bottom: 0; }
 .log-head { display: flex; gap: 9px; align-items: baseline; flex-wrap: wrap; }

@@ -3,11 +3,12 @@ import { DexScreenerProvider } from './market/dexscreener.js';
 import { HeliusProvider } from './blockchain/helius.js';
 import { JupiterProvider } from './dex/jupiter.js';
 import { LunarCrushProvider } from './social/lunarcrush.js';
+import { NewsFeedSocialProvider } from './social/news-feed.js';
+import { CompositeSocialProvider } from './social/composite.js';
 import { OpenRouterProvider } from './llm/openrouter.js';
 import {
   NullBlockchainProvider,
   NullSecurityProvider,
-  NullSocialProvider,
 } from './mocks.js';
 import type { ProviderRegistry } from './interfaces.js';
 import { WSOL_MINT } from '../config/defaults.js';
@@ -36,9 +37,15 @@ export function buildProviderRegistry(env: Env): ProviderRegistry {
     solPriceUsd,
   );
 
+  // The news feed needs no key and cannot be rate-limited into silence, so it
+  // is always wired in. LunarCrush layers on top of it when a key is present:
+  // its public v4 endpoints currently answer 402 (payment required) on the
+  // free tier, so every call falls through to the news feed until that
+  // changes, rather than leaving the social dimension empty.
+  const newsFeed = new NewsFeedSocialProvider();
   const social = env.LUNARCRUSH_API_KEY
-    ? new LunarCrushProvider(env.LUNARCRUSH_API_KEY)
-    : new NullSocialProvider();
+    ? new CompositeSocialProvider(new LunarCrushProvider(env.LUNARCRUSH_API_KEY), newsFeed)
+    : newsFeed;
 
   const llm = new OpenRouterProvider(env.OPENROUTER_API_KEY, env.OPENROUTER_MODEL);
 

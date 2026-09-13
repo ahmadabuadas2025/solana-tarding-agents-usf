@@ -164,6 +164,31 @@ export abstract class BaseAgent implements Agent {
   }
 
   /**
+   * Record why one candidate did not become a signal.
+   *
+   * A scan structurally filters far more tokens than it ever turns into a
+   * signal, and every one of those early `continue`s used to vanish with no
+   * trace - the only rejections on the record were the handful of signals
+   * that made it all the way to the signal engine. Debug level so the normal
+   * decision-log view is not dominated by them, but they are on the record
+   * for anyone actually debugging why a scan produced nothing.
+   */
+  protected logRejection(
+    token: { address: string; symbol: string },
+    reason: string,
+    payload?: Record<string, unknown>,
+  ): void {
+    this.deps.log.record({
+      level: 'debug',
+      category: 'signal',
+      agent: this.id,
+      tokenAddress: token.address,
+      message: `${this.id} passed on ${token.symbol || token.address.slice(0, 8)}: ${reason}`,
+      payload,
+    });
+  }
+
+  /**
    * How much to trust this score.
    *
    * Three parts, and each one is there for a reason:

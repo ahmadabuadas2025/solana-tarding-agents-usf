@@ -43,6 +43,27 @@ describe('portfolio buckets', () => {
     }
   });
 
+  it('holds back the cash buffer from what is reported as spendable', async () => {
+    const app = makeTestApp();
+    try {
+      // Default cashBufferPct is 10, so 10% of each bucket's cash is a real,
+      // counted part of equity but not offered up as available to spend.
+      const state = app.portfolio.getState();
+      const copyTrading = state.buckets.find((b) => b.bucket === 'copy_trading')!;
+      expect(copyTrading.availableUsd).toBeCloseTo(3_000, 2);
+      expect(copyTrading.reservedUsd).toBeCloseTo(300, 2);
+      expect(copyTrading.spendableUsd).toBeCloseTo(2_700, 2);
+
+      expect(state.cashUsd).toBeCloseTo(10_000, 2);
+      expect(state.reservedUsd).toBeCloseTo(1_000, 2);
+      expect(state.spendableUsd).toBeCloseTo(9_000, 2);
+      // The buffer never shrinks reported equity, only what looks spendable.
+      expect(state.totalValueUsd).toBeCloseTo(10_000, 2);
+    } finally {
+      await app.shutdown();
+    }
+  });
+
   it('refuses an allocation set that does not total 100', async () => {
     const app = makeTestApp();
     try {

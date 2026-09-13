@@ -24,7 +24,6 @@ export async function registerHealthRoutes(server: FastifyInstance, app: App): P
     return {
       mode: app.config.effectiveMode(),
       configuredMode: app.config.get().mode,
-      liveArmed: env.liveArmed,
       liveReady: preflight.ok,
       liveBlockers: preflight.problems,
       killSwitch: app.config.get().risk.killSwitch,

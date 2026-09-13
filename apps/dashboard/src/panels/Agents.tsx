@@ -13,8 +13,10 @@ export function Agents({
           key={agent.id}
           title={AGENT_LABELS[agent.id] ?? agent.id}
           action={
-            <span className={`tag ${agent.running ? 'warn' : agent.enabled ? 'ok' : ''}`}>
-              {agent.running ? 'scanning' : agent.enabled ? 'armed' : 'off'}
+            <span
+              className={`tag ${agent.degraded ? 'bad' : agent.running ? 'warn' : agent.enabled ? 'ok' : ''}`}
+            >
+              {agent.degraded ? 'degraded' : agent.running ? 'scanning' : agent.enabled ? 'armed' : 'off'}
             </span>
           }
         >
@@ -22,6 +24,12 @@ export function Agents({
             {agent.bucket ? BUCKET_LABELS[agent.bucket] : 'No bucket, feeds the other agents'}
             {' · every '}{duration(agent.intervalSec * 1000)}
           </div>
+
+          {agent.degraded && (
+            <div className="banner bad" style={{ marginBottom: 10 }}>
+              {agent.degradedReason}
+            </div>
+          )}
 
           <div className="grid k2" style={{ gap: 10, marginBottom: 12 }}>
             <Metric label="Last run" value={ago(agent.lastRunAt)} />

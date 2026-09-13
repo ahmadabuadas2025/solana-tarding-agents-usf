@@ -4,7 +4,7 @@ import type { Db } from '../db/client.js';
 import { settings, settingsHistory } from '../db/schema.js';
 import { DEFAULT_CONFIG } from './defaults.js';
 import { tradingConfigSchema, type TradingConfig } from './schema.js';
-import { getEnv, isLiveArmed } from './env.js';
+import { getEnv, hasWallet } from './env.js';
 
 export type ConfigListener = (config: TradingConfig, previous: TradingConfig) => void;
 
@@ -16,8 +16,8 @@ export type ConfigListener = (config: TradingConfig, previous: TradingConfig) =>
  * trading number: they all call `get()`.
  *
  * The mode is special. Setting it to live in here is necessary but not
- * sufficient; the environment phrase has to agree, and `effectiveMode()` is
- * what the rest of the system actually asks.
+ * sufficient; a wallet private key has to be configured too, and
+ * `effectiveMode()` is what the rest of the system actually asks.
  */
 export class ConfigService {
   private current: TradingConfig;
@@ -65,18 +65,19 @@ export class ConfigService {
   /**
    * The mode the system will actually trade in.
    *
-   * Live requires the config to say live AND the environment to carry the
-   * confirmation phrase. Either one alone stays paper. This is the switch that
-   * makes an accidental live run impossible.
+   * Live requires the config to say live AND a wallet private key to be
+   * configured. Either one alone stays paper. There is no separate
+   * confirmation switch: the wallet is the only thing that has to be true, and
+   * the toggle in the dashboard flips this instantly, no restart involved.
    */
   effectiveMode(): 'paper' | 'live' {
     if (this.current.mode !== 'live') return 'paper';
-    return isLiveArmed(getEnv()) ? 'live' : 'paper';
+    return hasWallet(getEnv()) ? 'live' : 'paper';
   }
 
-  /** True when the config asks for live but the environment has not armed it. */
+  /** True when the config asks for live but no wallet key is configured yet. */
   isLiveRequestedButNotArmed(): boolean {
-    return this.current.mode === 'live' && !isLiveArmed(getEnv());
+    return this.current.mode === 'live' && !hasWallet(getEnv());
   }
 
   onChange(listener: ConfigListener): () => void {

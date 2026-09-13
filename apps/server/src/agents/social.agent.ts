@@ -4,6 +4,7 @@ import type { AgentId, SocialSnapshot } from '../core/types.js';
 import type { Db } from '../db/client.js';
 import { socialSignals } from '../db/schema.js';
 import type { SocialDataProvider } from '../providers/interfaces.js';
+import type { TokenRepository } from '../market/token-repository.js';
 import { BaseAgent, type AgentDeps, type AgentRunResult } from './base-agent.js';
 
 /**
@@ -32,6 +33,13 @@ export class SocialAgent extends BaseAgent {
     deps: AgentDeps,
     private readonly db: Db,
     private readonly provider: SocialDataProvider,
+    /**
+     * Optional: lets the trending sweep resolve a bare symbol (all a news or
+     * trending feed can name) to a token this system already tracks, so the
+     * cache actually gets warmed. Without it, trending items with no address
+     * are skipped, same as before.
+     */
+    private readonly repo?: TokenRepository,
   ) {
     super(deps);
   }
@@ -50,14 +58,14 @@ export class SocialAgent extends BaseAgent {
    * Cached hard: the free social tier is the tightest rate limit in the system,
    * and a token's social profile does not change minute to minute.
    */
-  async getSnapshot(address: string, symbol: string): Promise<SocialSnapshot | null> {
+  async getSnapshot(address: string, symbol: string, name?: string): Promise<SocialSnapshot | null> {
     const cfg = this.deps.config.get().agents.social;
     if (!cfg.enabled || !this.provider.isConfigured()) return null;
 
     const cached = this.readCache(address, cfg.cacheTtlSec * 1_000);
     if (cached) return cached;
 
-    const snapshot = await this.provider.getSocialSnapshot(symbol, address).catch(() => null);
+    const snapshot = await this.provider.getSocialSnapshot(symbol, address, name).catch(() => null);
     if (!snapshot) return null;
 
     const enriched = this.enrich(snapshot, address);
@@ -175,10 +183,13 @@ export class SocialAgent extends BaseAgent {
     const trending = await this.provider.getTrending(25).catch(() => []);
     let refreshed = 0;
     for (const item of trending) {
-      if (!item.address) continue;
-      const snapshot = await this.provider.getSocialSnapshot(item.symbol, item.address).catch(() => null);
+      // A trending symbol with no address is only useful once it is matched
+      // to a token this system has actually seen on-chain.
+      const address = item.address ?? this.repo?.findBySymbol(item.symbol) ?? null;
+      if (!address) continue;
+      const snapshot = await this.provider.getSocialSnapshot(item.symbol, address).catch(() => null);
       if (!snapshot) continue;
-      const enriched = this.enrich(snapshot, item.address);
+      const enriched = this.enrich(snapshot, address);
       this.persist(enriched, this.computeScores(enriched, cfg));
       refreshed += 1;
     }

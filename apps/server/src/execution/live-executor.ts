@@ -1,6 +1,6 @@
 import { VersionedTransaction } from '@solana/web3.js';
+import { getEnv } from '../config/env.js';
 import type { ConfigService } from '../config/config-service.js';
-import { getEnv, isLiveArmed } from '../config/env.js';
 import { roundUsd } from '../core/money.js';
 import { SafetyError } from '../core/errors.js';
 import type { ExecutionRequest, ExecutionResult } from '../core/types.js';
@@ -45,9 +45,6 @@ export class LiveExecutor implements TradeExecutor {
   preflight(): { ok: boolean; problems: string[] } {
     const problems: string[] = [];
     if (this.config.get().mode !== 'live') problems.push('Configuration is not set to live mode.');
-    if (!isLiveArmed(getEnv())) {
-      problems.push('LIVE_TRADING_CONFIRMED is not set to the confirmation phrase.');
-    }
     if (!this.wallet.isAvailable()) {
       problems.push(this.wallet.error() ?? 'No wallet private key is configured.');
     }

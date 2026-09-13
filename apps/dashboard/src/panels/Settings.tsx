@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
-  BUCKET_LABELS, type Allocations, type BucketId, type ConfigResponse, type ListEntry, type Status,
+  BUCKET_LABELS, type Allocations, type BucketId, type ConfigResponse, type ListEntry,
 } from '../api';
 import { Card, Empty, shorten } from '../ui';
+
+interface FollowedWallet {
+  address: string;
+  label: string;
+  enabled: boolean;
+}
 
 const BUCKETS: BucketId[] = ['copy_trading', 'hot_trading', 'hidden_gems', 'low_market_cap'];
 
@@ -27,17 +33,14 @@ const RISK_FIELDS: Array<[string, string, string]> = [
 ];
 
 export function Settings({
-  data, lists, status, onPatch, onAllocations, onFund, onRemoveList, onMode, message,
+  data, lists, onPatch, onAllocations, onFund, onRemoveList,
 }: {
   data: ConfigResponse | null;
   lists: { blacklist: ListEntry[]; whitelist: ListEntry[] } | null;
-  status: Status | null;
   onPatch: (patch: unknown) => void;
   onAllocations: (a: Allocations) => void;
   onFund: (amount: number) => void;
   onRemoveList: (list: 'blacklist' | 'whitelist', address: string) => void;
-  onMode: (mode: 'paper' | 'live') => void;
-  message: string | null;
 }) {
   const [alloc, setAlloc] = useState<Allocations | null>(null);
   const [risk, setRisk] = useState<Record<string, number>>({});
@@ -61,12 +64,6 @@ export function Settings({
 
   return (
     <>
-      {message && <div className="banner warn">{message}</div>}
-
-      <div className="section">
-        <ModeCard data={data} status={status} onMode={onMode} />
-      </div>
-
       <div className="section">
         <Card
           title="Bucket allocation"
@@ -159,6 +156,13 @@ export function Settings({
         </Card>
       </div>
 
+      <div className="section">
+        <WalletsCard
+          wallets={(data.config.agents.copy_trade.followedWallets as FollowedWallet[] | undefined) ?? []}
+          onSave={(wallets) => onPatch({ agents: { copy_trade: { followedWallets: wallets } } })}
+        />
+      </div>
+
       <div className="section grid k2">
         <ListCard
           title="Blacklist"
@@ -178,95 +182,83 @@ export function Settings({
 }
 
 /**
- * Paper and live.
- *
- * Live needs two independent switches: this one, and the confirmation phrase in
- * the environment file. This card shows exactly which of them are satisfied
- * rather than letting the request fail quietly back to paper.
+ * The copy-trade agent copies trades from wallets on this list, and only
+ * this list — it never discovers wallets on its own. An empty list is why it
+ * runs every cycle scanning zero tokens: there is nothing for it to follow.
  */
-function ModeCard({
-  data, status, onMode,
-}: { data: ConfigResponse; status: Status | null; onMode: (m: 'paper' | 'live') => void }) {
-  const effective = data.effectiveMode;
-  const configured = data.config.mode;
-  const blockers = status?.liveBlockers ?? [];
-  const ready = status?.liveReady ?? false;
-  const wallet = status?.wallet;
+function WalletsCard({
+  wallets, onSave,
+}: { wallets: FollowedWallet[]; onSave: (wallets: FollowedWallet[]) => void }) {
+  const [address, setAddress] = useState('');
+  const [label, setLabel] = useState('');
+  const [error, setError] = useState('');
+
+  const add = () => {
+    const trimmed = address.trim();
+    if (trimmed.length < 32) {
+      setError('That does not look like a Solana wallet address.');
+      return;
+    }
+    if (wallets.some((w) => w.address === trimmed)) {
+      setError('Already following that wallet.');
+      return;
+    }
+    setError('');
+    onSave([...wallets, { address: trimmed, label: label.trim(), enabled: true }]);
+    setAddress('');
+    setLabel('');
+  };
+
+  const toggle = (target: string) => {
+    onSave(wallets.map((w) => (w.address === target ? { ...w, enabled: !w.enabled } : w)));
+  };
+
+  const remove = (target: string) => {
+    onSave(wallets.filter((w) => w.address !== target));
+  };
 
   return (
-    <Card
-      title="Trading mode"
-      action={<span className={`tag ${effective === 'live' ? 'bad' : 'ok'}`}>running on {effective}</span>}
-    >
-      {configured !== effective && (
-        <div className="banner warn" style={{ marginBottom: 14 }}>
-          The configuration asks for <b>{configured}</b>, but the system is running on <b>{effective}</b>.
-          The blockers below are why.
-        </div>
-      )}
-
-      <div className="grid k2" style={{ gap: 14, marginBottom: 16 }}>
-        <div>
-          <div className="stat-label">Wallet</div>
-          <div className="mono" style={{ fontSize: 13, wordBreak: 'break-all' }}>
-            {wallet?.address ? (
-              wallet.address
-            ) : (
-              <span className="dim">Not configured. Paper trading does not need one.</span>
-            )}
+    <Card title={`Copy trade — followed wallets (${wallets.length})`}>
+      <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
+        The copy-trade agent only ever watches wallets added here — it never finds them on its own.
+        With none followed, it has nothing to copy and every run scans zero tokens.
+      </p>
+      {wallets.length === 0 ? (
+        <Empty>No wallets followed yet. Paste one below to start watching it.</Empty>
+      ) : (
+        wallets.map((wallet) => (
+          <div className="bucket-row" key={wallet.address}>
+            <div className="bucket-name">
+              <b>{wallet.label || shorten(wallet.address, 6)}</b>
+              <span className="faint mono" style={{ fontSize: 11 }}>{shorten(wallet.address, 6)}</span>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 11 }} onClick={() => toggle(wallet.address)}>
+                {wallet.enabled ? 'Pause' : 'Resume'}
+              </button>
+              <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 11 }} onClick={() => remove(wallet.address)}>
+                Remove
+              </button>
+            </div>
           </div>
-          {wallet?.error && <div className="down" style={{ fontSize: 12, marginTop: 5 }}>{wallet.error}</div>}
-        </div>
-        <div>
-          <div className="stat-label">Environment armed</div>
-          <div className="mono" style={{ fontSize: 13 }}>
-            {status?.liveArmed
-              ? <span className="up">LIVE_TRADING_CONFIRMED is set</span>
-              : <span className="dim">LIVE_TRADING_CONFIRMED is not set</span>}
-          </div>
-        </div>
-      </div>
-
-      {blockers.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <div className="stat-label">Still blocking live trading</div>
-          <ul style={{ margin: '6px 0 0', paddingLeft: 20, color: 'var(--text-dim)', fontSize: 13.5 }}>
-            {blockers.map((b) => <li key={b}>{b}</li>)}
-          </ul>
-        </div>
+        ))
       )}
-
-      <div className="row">
-        <button
-          className={`btn ${effective === 'paper' ? 'primary' : ''}`}
-          disabled={configured === 'paper'}
-          onClick={() => onMode('paper')}
-        >
-          Use paper money
-        </button>
-        <button
-          className="btn"
-          disabled={configured === 'live'}
-          onClick={() => {
-            const warning = ready
-              ? 'Switch to LIVE trading? Real transactions will be sent from your wallet.'
-              : 'Live trading is not fully armed yet, so the system will stay on paper. Set the mode anyway?';
-            if (confirm(warning)) onMode('live');
-          }}
-        >
-          {ready ? 'Switch to my live wallet' : 'Set live (not armed yet)'}
-        </button>
+      <div className="row" style={{ marginTop: 12, flexWrap: 'wrap' }}>
+        <input
+          placeholder="Wallet address"
+          value={address}
+          onChange={(e) => { setAddress(e.target.value); setError(''); }}
+          style={{ minWidth: 260 }}
+        />
+        <input
+          placeholder="Label (optional)"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          style={{ width: 160 }}
+        />
+        <button className="btn primary" onClick={add}>Follow wallet</button>
       </div>
-
-      {!ready && (
-        <p className="note" style={{ marginTop: 12 }}>
-          To finish arming live trading, add these to your <span className="mono">.env</span> file and
-          restart: <span className="mono">TRADING_MODE=live</span>,{' '}
-          <span className="mono">LIVE_TRADING_CONFIRMED=I_UNDERSTAND_LIVE_TRADING_RISK</span> and your{' '}
-          <span className="mono">WALLET_PRIVATE_KEY</span>. Both switches have to agree before a real
-          transaction can be sent.
-        </p>
-      )}
+      {error && <p style={{ color: 'var(--bad, #e5484d)', fontSize: 12, marginBottom: 0 }}>{error}</p>}
     </Card>
   );
 }

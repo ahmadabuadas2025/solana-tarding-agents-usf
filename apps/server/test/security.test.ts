@@ -151,14 +151,31 @@ describe('security agent as a hard gate', () => {
     }
   });
 
-  it('fails closed when no security provider is configured', async () => {
+  it('degrades rather than rejects in paper mode when no security provider is configured', async () => {
     const market = makeMarket();
     const app = makeTestApp({ snapshots: [market] });
     try {
       // No on-chain entry, so the provider returns null and the checks cannot run.
+      // Paper mode's default (failClosed: false) lets the token continue with
+      // a score penalty so the rest of the pipeline stays observable.
+      const assessment = await app.security.assess(market.address, market, { force: true });
+      expect(assessment.degraded).toBe(true);
+      expect(assessment.verdict).not.toBe('reject');
+      expect(assessment.score).toBeLessThan(100);
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('still fails closed in live mode with no provider, regardless of the failClosed setting', async () => {
+    const market = makeMarket();
+    const app = makeTestApp({ snapshots: [market] });
+    try {
+      app.config.update({ mode: 'live', security: { failClosed: false } });
       const assessment = await app.security.assess(market.address, market, { force: true });
       expect(assessment.degraded).toBe(true);
       expect(assessment.verdict).toBe('reject');
+      expect(assessment.flags[0]?.severity).toBe('critical');
     } finally {
       await app.shutdown();
     }

@@ -65,7 +65,6 @@ export type Allocations = Record<BucketId, number>;
 export interface Status {
   mode: 'paper' | 'live';
   configuredMode: 'paper' | 'live';
-  liveArmed: boolean;
   liveReady: boolean;
   liveBlockers: string[];
   killSwitch: boolean;
@@ -85,7 +84,10 @@ export interface BucketState {
   bucket: BucketId;
   allocationPct: number;
   allocatedUsd: number;
+  /** Raw bucket cash. Not all of it is spendable — see `spendableUsd`. */
   availableUsd: number;
+  reservedUsd: number;
+  spendableUsd: number;
   investedUsd: number;
   unrealizedPnlUsd: number;
   realizedPnlUsd: number;
@@ -96,6 +98,8 @@ export interface Portfolio {
   mode: 'paper' | 'live';
   totalValueUsd: number;
   cashUsd: number;
+  reservedUsd: number;
+  spendableUsd: number;
   investedUsd: number;
   unrealizedPnlUsd: number;
   realizedPnlUsd: number;
@@ -120,6 +124,9 @@ export interface AgentRow {
   lastStatus: string | null; lastError: string | null;
   signalsGenerated: number; tokensScanned: number; rejected: number;
   avgScore: number | null; skippedRuns: number;
+  /** True when this agent's own required provider is missing, so it cannot run at all. */
+  degraded: boolean;
+  degradedReason: string | null;
 }
 
 export interface TokenRow {
@@ -191,7 +198,7 @@ export interface ConfigResponse {
   config: TradingConfig;
   effectiveMode: 'paper' | 'live';
   liveRequestedButNotArmed: boolean;
-  env: { nodeEnv: string; liveArmed: boolean; walletConfigured: boolean; providers: Record<string, boolean> };
+  env: { nodeEnv: string; walletConfigured: boolean; providers: Record<string, boolean> };
 }
 
 export const BUCKET_LABELS: Record<BucketId, string> = {
@@ -200,6 +207,11 @@ export const BUCKET_LABELS: Record<BucketId, string> = {
   hidden_gems: 'Hidden Gems',
   low_market_cap: 'Low Market Cap',
 };
+
+/** A config patch that sets every agent's `enabled` flag at once. */
+export function allAgentsPatch(agents: AgentRow[], enabled: boolean): unknown {
+  return { agents: Object.fromEntries(agents.map((a) => [a.id, { enabled }])) };
+}
 
 export const AGENT_LABELS: Record<string, string> = {
   copy_trade: 'Copy Trade',

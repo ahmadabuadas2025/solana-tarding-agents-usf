@@ -143,13 +143,22 @@ export class HeliusProvider implements BlockchainProvider, TokenSecurityProvider
     };
   }
 
-  /** Largest holders as fractions of supply, descending. Empty when unknown. */
+  /**
+   * Largest holders as fractions of supply, descending. Empty when unknown.
+   *
+   * Deliberately called against the Helius endpoint (`this.http`, the same one
+   * `getAsset` uses) rather than the generic `rpcUrl`: a plain third-party RPC
+   * gateway (Tatum's, in particular) has been observed returning "Invalid
+   * response from upstream" for this exact method even though it answers
+   * every other call fine. Helius runs full validators behind the same URL
+   * the DAS calls already use, so this one query rides along for free.
+   */
   private async getTopHolderShares(mint: string, supply: number | null): Promise<number[]> {
     if (!supply || supply <= 0) return [];
     try {
-      const res = await this.rpc.postJson<{
+      const res = await this.http.postJson<{
         result?: { value?: Array<{ amount?: string; uiAmount?: number }> };
-      }>(this.rpcUrl, {
+      }>(this.dasUrl(), {
         jsonrpc: '2.0',
         id: 'largest',
         method: 'getTokenLargestAccounts',

@@ -87,7 +87,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
   const providers: ProviderRegistry = { ...buildProviderRegistry(env), ...options.providers };
 
   const repo = new TokenRepository(db.db);
-  const market = new MarketService(providers.market, repo, config);
+  const market = new MarketService(providers.market, repo, config, log);
 
   const lists = new ListService(db.db);
   lists.seedFromConfig(config.get().lists);
@@ -122,7 +122,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
 
   const agentDeps = { db: db.db, config, log, clock };
   const smartMoney = new SmartMoneyIndex(db.db);
-  const social = new SocialAgent(agentDeps, db.db, providers.social);
+  const social = new SocialAgent(agentDeps, db.db, providers.social, repo);
 
   const hotTrade = new HotTradeAgent(agentDeps, market, repo, scoring, security, social, smartMoney);
   const hiddenGem = new HiddenGemAgent(
@@ -195,8 +195,20 @@ export function buildApp(options: BuildAppOptions = {}): App {
     run: async () => {
       log.prune(30);
       repo.prune(14 * 24 * 60 * 60 * 1000);
+      const removed = repo.removeImplausible();
+      if (removed > 0) {
+        log.record({
+          category: 'system',
+          message: `Housekeeping removed ${removed} token row(s) that failed the ingestion sanity checks.`,
+        });
+      }
     },
   });
+
+  // Run once at boot too, not only every six hours: a table carrying rows
+  // from before this check existed should not have to wait for the first
+  // scheduled housekeeping pass to clean up.
+  repo.removeImplausible();
 
   config.onChange((next, previous) => {
     if (next.portfolio.allocations !== previous.portfolio.allocations) {
@@ -215,7 +227,6 @@ export function buildApp(options: BuildAppOptions = {}): App {
     message: `Platform started in ${config.effectiveMode().toUpperCase()} mode.`,
     payload: {
       configuredMode: config.get().mode,
-      liveArmed: report.liveArmed,
       walletConfigured: report.walletConfigured,
       providers: report.providers,
     },
@@ -223,7 +234,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
 
   if (config.isLiveRequestedButNotArmed()) {
     logger.warn(
-      'Configuration asks for live trading but LIVE_TRADING_CONFIRMED is not set. Running in paper mode.',
+      'Configuration asks for live trading but no wallet private key is configured. Running in paper mode.',
     );
   }
 
