@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   allAgentsPatch, api, type ActivityResponse, type AgentRow, type Allocations, type ConfigResponse,
   type EventRow, type ListEntry, type Portfolio, type PositionRow, type Status, type TokenRow,
-  type TradeRow, type TradeSummary,
+  type TradeRow, type TradeSummary, type Wallet,
 } from './api';
 import { BrandMark, duration } from './ui';
 import { Overview } from './panels/Overview';
@@ -12,8 +12,10 @@ import { Trades } from './panels/Trades';
 import { DecisionLog } from './panels/DecisionLog';
 import { Settings } from './panels/Settings';
 import { Activity } from './panels/Activity';
+import { Connection } from './panels/Connection';
+import { isSameOriginDefault } from './connection';
 
-type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'log' | 'activity' | 'settings';
+type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'log' | 'activity' | 'settings' | 'connection';
 
 const TABS: Array<[Tab, string]> = [
   ['overview', 'Overview'],
@@ -23,6 +25,7 @@ const TABS: Array<[Tab, string]> = [
   ['log', 'Decision log'],
   ['activity', 'Activity'],
   ['settings', 'Settings'],
+  ['connection', 'Server connection'],
 ];
 
 export default function App() {
@@ -38,6 +41,7 @@ export default function App() {
   const [config, setConfig] = useState<ConfigResponse | null>(null);
   const [lists, setLists] = useState<{ blacklist: ListEntry[]; whitelist: ListEntry[] } | null>(null);
   const [activity, setActivity] = useState<ActivityResponse | null>(null);
+  const [wallet, setWallet] = useState<Wallet | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastGoodAt, setLastGoodAt] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -45,12 +49,14 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [s, p, pos, a, t, tr, sum, ev, cfg, ls, act] = await Promise.all([
+      const [s, p, pos, a, t, tr, sum, ev, cfg, ls, act, w] = await Promise.all([
         api.status(), api.portfolio(), api.positions(), api.agents(), api.tokens(),
         api.trades(), api.tradeSummary(), api.events(), api.config(), api.lists(), api.activity(),
+        api.wallet(),
       ]);
       setStatus(s); setPortfolio(p); setPositions(pos); setAgents(a); setTokens(t);
       setTrades(tr); setSummary(sum); setEvents(ev); setConfig(cfg); setLists(ls); setActivity(act);
+      setWallet(w);
       setError(null);
       setLastGoodAt(Date.now());
     } catch (err) {
@@ -91,6 +97,31 @@ export default function App() {
   const mode = status?.mode ?? 'paper';
   const agentsAllOn = agents.length > 0 && agents.every((a) => a.enabled);
   const agentsAllOff = agents.length > 0 && agents.every((a) => !a.enabled);
+  const walletReady = Boolean(wallet?.address);
+
+  const goLive = (next: 'paper' | 'live') =>
+    act(async () => {
+      const result = await api.setMode(next);
+      if (result.effectiveMode !== result.requestedMode) {
+        throw new Error(
+          `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
+            result.blockers.join(' '),
+        );
+      }
+      // The mode switch reseeds the buckets, so say what the agents will
+      // actually be trading with rather than just "now live".
+      const funded = result.funded;
+      if (funded?.source === 'wallet' && funded.solBalance != null) {
+        setNotice(
+          `Now running live on ${funded.solBalance.toFixed(4)} SOL ` +
+            `(about $${funded.balanceUsd.toFixed(2)}).`,
+        );
+      } else if (funded?.source === 'paper') {
+        setNotice(`Back on paper money, reset to $${funded.balanceUsd.toFixed(2)}.`);
+      } else {
+        setNotice(`Now running on ${next}.`);
+      }
+    });
 
   return (
     <div className="shell">
@@ -103,6 +134,7 @@ export default function App() {
               {label}
             </button>
           ))}
+          <a href="/system.html">System map</a>
         </nav>
         {status && (
           <div className="build-stamp" title={`Server started ${new Date(status.startedAt).toLocaleString()}`}>
@@ -126,24 +158,13 @@ export default function App() {
               // would make it true. It is still worth knowing about, so it
               // drives the tooltip; the wallet/blockchain checks below do the
               // actual gating.
-              disabled={mode === 'paper' && !status?.wallet.address}
+              disabled={mode === 'paper' && !walletReady}
               title={
-                mode === 'paper' && !status?.wallet.address
-                  ? 'Add a valid WALLET_PRIVATE_KEY to .env and restart once first.'
+                mode === 'paper' && !walletReady
+                  ? 'Save your wallet private key in Settings → Trading wallet first.'
                   : undefined
               }
-              onClick={() => {
-                const next = mode === 'paper' ? 'live' : 'paper';
-                void act(async () => {
-                  const result = await api.setMode(next);
-                  if (result.effectiveMode !== result.requestedMode) {
-                    throw new Error(
-                      `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
-                        result.blockers.join(' '),
-                    );
-                  }
-                }, `Now running on ${next}.`);
-              }}
+              onClick={() => void goLive(mode === 'paper' ? 'live' : 'paper')}
             >
               {mode === 'paper' ? 'Go live' : 'Switch to paper'}
             </button>
@@ -168,17 +189,32 @@ export default function App() {
           <div className="banner bad">
             Cannot reach the server: {error}
             {lastGoodAt && ` Showing data from ${duration(Date.now() - lastGoodAt)} ago.`}
+            {tab !== 'connection' && (
+              <>
+                {' '}
+                <button className="btn ghost" onClick={() => setTab('connection')}>
+                  {isSameOriginDefault() ? 'Connect to a server' : 'Check connection'}
+                </button>
+              </>
+            )}
           </div>
+        )}
+        {tab === 'connection' && (
+          <Connection
+            onSaved={() => {
+              setError(null);
+              setNotice('Connection saved. Reconnecting…');
+              void refresh();
+            }}
+          />
         )}
         {config?.liveRequestedButNotArmed && (
           <div className="banner warn">
             Live mode is set in the configuration, but no wallet key is configured, so paper mode is
-            still in force. Add WALLET_PRIVATE_KEY to your .env file and restart to go live.
+            still in force. Add your private key under Settings → Trading wallet to go live.
           </div>
         )}
-        {status && !status.wallet.configured && mode === 'live' && (
-          <div className="banner bad">No wallet is configured, so nothing can be signed.</div>
-        )}
+        {wallet?.error && <div className="banner bad">{wallet.error}</div>}
 
         {tab === 'overview' && (
           <Overview
@@ -188,23 +224,20 @@ export default function App() {
             summary={summary}
             config={config}
             agents={agents}
+            wallet={wallet}
             onPatch={(patch) => act(() => api.patchConfig(patch), 'Settings saved.')}
-            onMode={(mode) =>
-              act(async () => {
-                const result = await api.setMode(mode);
-                if (result.effectiveMode !== result.requestedMode) {
-                  throw new Error(
-                    `Set to ${result.requestedMode}, but still running on ${result.effectiveMode}. ` +
-                      result.blockers.join(' '),
-                  );
-                }
-              }, `Now running on ${mode}.`)
+            onMode={(next) => void goLive(next)}
+            onRefreshWallet={() =>
+              void act(async () => setWallet(await api.wallet(true)), 'Balance refreshed.')
             }
           />
         )}
         {tab === 'agents' && (
           <Agents
             agents={agents}
+            events={events}
+            activity={activity}
+            config={config}
             busy={busyAgent}
             onRun={(id) => {
               setBusyAgent(id);
@@ -215,9 +248,11 @@ export default function App() {
         {tab === 'scanner' && (
           <Scanner
             tokens={tokens}
+            lists={lists}
             onList={(list, address) =>
               act(() => api.addToList(list, address, 'set from the token scanner'), `Added to the ${list}.`)
             }
+            onRemoveList={(list, address) => act(() => api.removeFromList(list, address), 'Removed.')}
           />
         )}
         {tab === 'trades' && <Trades trades={trades} />}
@@ -228,11 +263,28 @@ export default function App() {
         {tab === 'settings' && (
           <Settings
             data={config}
-            lists={lists}
+            wallet={wallet}
             onPatch={(patch) => act(() => api.patchConfig(patch), 'Settings saved.')}
             onAllocations={(a: Allocations) => act(() => api.setAllocations(a), 'Allocation saved.')}
+            onDiscover={() => act(() => api.discoverWallets(), 'Top wallets refreshed.')}
             onFund={(amount) => act(() => api.fund(amount), 'Paper balance updated.')}
-            onRemoveList={(list, address) => act(() => api.removeFromList(list, address), 'Removed.')}
+            // Not routed through `act`: it turns a failure into a toast and
+            // resolves, which would let the card clear a key the server
+            // rejected. A rejected paste has to stay in the box to be fixed.
+            onSaveKey={async (privateKey) => {
+              try {
+                const saved = await api.saveWalletKey(privateKey);
+                setWallet(saved);
+                setNotice(`Wallet saved: ${saved.address}. You can go live now.`);
+                await refresh();
+              } catch (err) {
+                setNotice(err instanceof Error ? err.message : 'That key was not accepted.');
+                throw err;
+              }
+            }}
+            onRemoveKey={() =>
+              act(async () => setWallet(await api.removeWalletKey()), 'Wallet key removed.')
+            }
           />
         )}
       </main>

@@ -21,6 +21,8 @@ export interface TraderStats {
   automationLikelihood: number | null;
   medianHoldMinutes: number | null;
   totalVolumeUsd: number;
+  /** Profit on matched buys and sells only. Open positions are not results. */
+  realizedPnlUsd: number;
 }
 
 /**
@@ -35,6 +37,7 @@ export function computeTraderStats(trades: WalletTrade[]): TraderStats {
   const holdMinutes: number[] = [];
   const gaps: number[] = [];
   let totalVolumeUsd = 0;
+  let realizedPnlUsd = 0;
   let lastAt: number | null = null;
 
   for (const trade of ordered) {
@@ -57,6 +60,7 @@ export function computeTraderStats(trades: WalletTrade[]): TraderStats {
       const lot = queue[0]!;
       const matched = Math.min(remaining, lot.qty);
       returns.push(((price - lot.price) / lot.price) * 100);
+      realizedPnlUsd += (price - lot.price) * matched;
       holdMinutes.push((trade.timestamp - lot.at) / 60_000);
       lot.qty -= matched;
       remaining -= matched;
@@ -100,6 +104,7 @@ export function computeTraderStats(trades: WalletTrade[]): TraderStats {
     automationLikelihood: automationScore(gaps, holdMinutes),
     medianHoldMinutes: medianOf(holdMinutes),
     totalVolumeUsd,
+    realizedPnlUsd,
   };
 }
 

@@ -1,7 +1,14 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { AgentId, TraderScore, WalletTrade } from '../../core/types.js';
 import type { Db } from '../../db/client.js';
-import { traderScores, traderTrades, traders } from '../../db/schema.js';
+import {
+  positions,
+  signals as signalsTable,
+  traderScores,
+  traderTrades,
+  traders,
+  trades as tradesTable,
+} from '../../db/schema.js';
 import type { BlockchainProvider } from '../../providers/interfaces.js';
 import type { MarketService } from '../../market/market-service.js';
 import type { TokenRepository } from '../../market/token-repository.js';
@@ -24,6 +31,12 @@ import type { SmartMoneyIndex } from './smart-money-index.js';
  */
 export class CopyTradeAgent extends BaseAgent {
   readonly id: AgentId = 'copy_trade';
+
+  /** Newest signature seen per wallet, so an idle wallet costs one cheap check. */
+  private readonly lastSignature = new Map<string, string | null>();
+  /** Wallets to read once more because their newest transaction was not parsed yet. */
+  private readonly recheck = new Set<string>();
+  private readonly scores = new Map<string, TraderScore>();
 
   constructor(
     deps: AgentDeps,
@@ -51,8 +64,12 @@ export class CopyTradeAgent extends BaseAgent {
     const cfg = this.deps.config.get().agents.copy_trade;
     const now = this.deps.clock.now();
     const wallets = cfg.followedWallets.filter((w) => w.enabled);
+    const followed = new Set(wallets.map((w) => w.address));
+    // A leader dropped from the list may still hold what we copied from it, so
+    // it keeps being watched until those positions are closed.
+    const exitOnly = this.openPositionLeaders().filter((w) => !followed.has(w));
 
-    if (wallets.length === 0) {
+    if (wallets.length === 0 && exitOnly.length === 0) {
       return {
         agent: this.id,
         tokensScanned: 0,
@@ -73,34 +90,44 @@ export class CopyTradeAgent extends BaseAgent {
       return { agent: this.id, tokensScanned: 0, signals: [], rejected: 0, avgScore: null };
     }
 
-    // 1. Pull recent activity and remember it. The stored history is what
-    // every later scoring pass runs on.
-    const lookbackMs = 14 * 24 * 60 * 60 * 1000;
+    // 1. Pull new activity and remember it. The stored history is what every
+    // later scoring pass runs on.
+    const since = now - 14 * 24 * 60 * 60 * 1000;
     const freshTrades: WalletTrade[] = [];
-    for (const wallet of wallets) {
-      this.ensureTraderRow(wallet.address, wallet.label);
-      const observed = await this.blockchain
-        .getWalletTrades(wallet.address, now - lookbackMs, 100)
-        .catch(() => []);
-      const inserted = this.storeTrades(observed);
-      freshTrades.push(...inserted);
+    for (const wallet of wallets) this.ensureTraderRow(wallet.address, wallet.label);
+    for (const address of [...followed, ...exitOnly]) {
+      freshTrades.push(...this.storeTrades(await this.pollWallet(address, since)));
     }
 
-    // 2. Rate every wallet on its full stored record.
-    const scoresByWallet = new Map<string, TraderScore>();
+    // 2. Re-rate only wallets whose record changed, so polling every minute
+    // does not add a score row every minute.
+    const changed = new Set(freshTrades.map((t) => t.wallet));
+    let rescored = false;
     for (const wallet of wallets) {
-      const history = this.loadTrades(wallet.address);
-      const score = scoreTrader(wallet.address, history, { now });
-      scoresByWallet.set(wallet.address, score);
+      if (this.scores.has(wallet.address) && !changed.has(wallet.address)) continue;
+      const score = scoreTrader(wallet.address, this.loadTrades(wallet.address), {
+        now,
+        minClosedTrades: cfg.autoDiscovery.minClosedTrades,
+      });
+      this.scores.set(wallet.address, score);
       this.storeTraderScore(score);
+      rescored = true;
     }
+    const scoresByWallet = new Map(
+      wallets.flatMap((w) => {
+        const score = this.scores.get(w.address);
+        return score ? [[w.address, score] as const] : [];
+      }),
+    );
 
     // Feed the rated set back into the shared index so every other agent
     // benefits from knowing which wallets are worth watching.
-    this.smartMoney.setRatedWallets(
-      [...scoresByWallet.values()].filter((s) => s.overall >= cfg.minTraderScore).map((s) => s.wallet),
-    );
-    this.smartMoney.rebuild(now - 30 * 24 * 60 * 60 * 1000);
+    if (rescored) {
+      this.smartMoney.setRatedWallets(
+        [...scoresByWallet.values()].filter((s) => s.overall >= cfg.minTraderScore).map((s) => s.wallet),
+      );
+      this.smartMoney.rebuild(now - 30 * 24 * 60 * 60 * 1000);
+    }
 
     // 3. Turn qualifying new trades into signals.
     const signals = [];
@@ -111,7 +138,7 @@ export class CopyTradeAgent extends BaseAgent {
     for (const trade of freshTrades.sort((a, b) => b.timestamp - a.timestamp)) {
       // Only follow entries. Exits are handled by mirrorExits below, which
       // closes positions rather than opening them.
-      if (trade.side !== 'buy') continue;
+      if (trade.side !== 'buy' || !followed.has(trade.wallet)) continue;
       const candidate = { address: trade.tokenAddress, symbol: '' };
       if (now - trade.timestamp > cfg.maxTradeAgeSec * 1_000) {
         rejected += 1;
@@ -231,25 +258,101 @@ export class CopyTradeAgent extends BaseAgent {
       avgScore: scored.length > 0 ? scored.reduce((a, b) => a + b, 0) / scored.length : null,
       notes: {
         wallets: wallets.length,
+        exitOnlyWallets: exitOnly.length,
         traderScores: Object.fromEntries([...scoresByWallet].map(([w, s]) => [shorten(w), s.overall])),
       },
     };
   }
 
   /**
-   * Tokens a qualifying leader has just sold out of. The position manager uses
-   * this to mirror exits when `mirrorExits` is on.
+   * Tokens of open copied positions whose leader has since sold out. The
+   * position manager closes these when `mirrorExits` is on.
+   *
+   * Scoped to the position's own leader and to sells after it was opened:
+   * otherwise any tracked wallet selling a token, or the leader's sale from
+   * before a re-entry, would close a position that had nothing to do with it.
    */
-  recentLeaderExits(sinceMs: number): Set<string> {
+  recentLeaderExits(): Set<string> {
     const cfg = this.deps.config.get().agents.copy_trade;
-    if (!cfg.mirrorExits) return new Set();
-    const rows = this.db.select().from(traderTrades).all();
     const exits = new Set<string>();
-    for (const row of rows) {
-      if (row.side !== 'sell' || row.timestamp < sinceMs) continue;
-      exits.add(row.tokenAddress);
+    if (!cfg.mirrorExits) return exits;
+    const open = this.db
+      .select()
+      .from(positions)
+      .where(and(eq(positions.agent, this.id), eq(positions.status, 'open')))
+      .all();
+    for (const position of open) {
+      const recorded = this.leadersOf([position.id]);
+      // Positions from before leaders were recorded fall back to the current list.
+      const leaders = recorded.length > 0 ? recorded : cfg.followedWallets.map((w) => w.address);
+      if (leaders.length === 0) continue;
+      const rows = this.db
+        .select()
+        .from(traderTrades)
+        .where(and(eq(traderTrades.tokenAddress, position.tokenAddress), inArray(traderTrades.wallet, leaders)))
+        .all();
+      const anyExited = leaders.some((leader) =>
+        leaderSoldOut(rows.filter((r) => r.wallet === leader), position.openedAt),
+      );
+      if (anyExited) exits.add(position.tokenAddress);
     }
     return exits;
+  }
+
+  private openPositionLeaders(): string[] {
+    const ids = this.db
+      .select({ id: positions.id })
+      .from(positions)
+      .where(and(eq(positions.agent, this.id), eq(positions.status, 'open')))
+      .all()
+      .map((p) => p.id);
+    return ids.length > 0 ? this.leadersOf(ids) : [];
+  }
+
+  /** The wallets whose trades opened these positions, read back from their signals. */
+  private leadersOf(positionIds: number[]): string[] {
+    const rows = this.db
+      .select({ metadata: signalsTable.metadata })
+      .from(tradesTable)
+      .innerJoin(signalsTable, eq(tradesTable.signalId, signalsTable.id))
+      .where(and(inArray(tradesTable.positionId, positionIds), eq(tradesTable.side, 'buy')))
+      .all();
+    const leaders = rows
+      .map((r) => r.metadata.leaderWallet)
+      .filter((w): w is string => typeof w === 'string');
+    return [...new Set(leaders)];
+  }
+
+  /**
+   * A wallet's trades, but only when something new happened.
+   *
+   * The signature check costs 1 Helius credit and the history read costs 100,
+   * which is what makes polling every minute affordable. The signature is only
+   * remembered after a successful read, so a failed read is retried next cycle.
+   */
+  private async pollWallet(address: string, since: number): Promise<WalletTrade[]> {
+    const latest = await this.blockchain.getLatestSignature(address).catch(() => undefined);
+    const changed = latest !== this.lastSignature.get(address);
+    if (latest !== undefined && !changed && !this.recheck.has(address)) return [];
+    try {
+      const observed = await this.blockchain.getWalletTrades(address, since, 100);
+      if (latest !== undefined) {
+        this.lastSignature.set(address, latest);
+        // The parsed feed can lag the chain by a few seconds, so if the newest
+        // transaction is not in it yet, look once more on the next cycle.
+        if (changed && latest !== null && observed[0]?.signature !== latest) this.recheck.add(address);
+        else this.recheck.delete(address);
+      }
+      return observed;
+    } catch (err) {
+      this.deps.log.record({
+        level: 'warn',
+        category: 'signal',
+        agent: this.id,
+        message: `Could not read wallet ${shorten(address)}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      return [];
+    }
   }
 
   private ensureTraderRow(address: string, label: string): void {
@@ -331,6 +434,25 @@ export class CopyTradeAgent extends BaseAgent {
       })
       .run();
   }
+}
+
+/**
+ * True when the leader has sold at least half of what it held after our entry.
+ * A small trim is not an exit, and copying it would dump the whole position.
+ */
+export function leaderSoldOut(
+  rows: Array<{ side: string; amountTokens: number; timestamp: number }>,
+  openedAt: number,
+): boolean {
+  let held = 0;
+  let soldSinceEntry = 0;
+  for (const row of rows) {
+    if (row.side === 'buy') held += row.amountTokens;
+    else if (row.timestamp >= openedAt) soldSinceEntry += row.amountTokens;
+    else held -= row.amountTokens;
+  }
+  if (soldSinceEntry <= 0) return false;
+  return held <= 0 || soldSinceEntry / held >= 0.5;
 }
 
 function shorten(address: string): string {

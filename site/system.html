@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>USF system map</title>
+<meta name="description" content="An animated map of the USF Solana trading system: its data sources, tools, agents, decision path and language model connection." />
+<meta name="theme-color" content="#0a0d18" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='11' fill='%230a0d18'/%3E%3Ccircle cx='12' cy='12' r='2.6' fill='%23ff5c7a'/%3E%3Cg stroke='%234fd8e8' stroke-width='1.1'%3E%3Cline x1='12' y1='12' x2='20' y2='12'/%3E%3Cline x1='12' y1='12' x2='16' y2='19'/%3E%3Cline x1='12' y1='12' x2='8' y2='19'/%3E%3Cline x1='12' y1='12' x2='4' y2='12'/%3E%3Cline x1='12' y1='12' x2='8' y2='5'/%3E%3Cline x1='12' y1='12' x2='16' y2='5'/%3E%3C/g%3E%3Cg fill='%234fd8e8'%3E%3Ccircle cx='20' cy='12' r='1.7'/%3E%3Ccircle cx='16' cy='19' r='1.7'/%3E%3Ccircle cx='8' cy='19' r='1.7'/%3E%3Ccircle cx='4' cy='12' r='1.7'/%3E%3Ccircle cx='8' cy='5' r='1.7'/%3E%3Ccircle cx='16' cy='5' r='1.7'/%3E%3C/g%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/site.css" />
+<link rel="stylesheet" href="assets/system.css" />
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="env" aria-hidden="true"><span class="env-a"></span><span class="env-b"></span><span class="env-grain"></span></div>
+
+<nav class="nav" aria-label="Main">
+  <a class="nav-brand" href="/">
+    <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+      <circle class="mark-core" cx="12" cy="12" r="2.6"/>
+      <g class="mark-spokes"><line x1="12" y1="12" x2="20" y2="12"/><line x1="12" y1="12" x2="16" y2="19"/><line x1="12" y1="12" x2="8" y2="19"/><line x1="12" y1="12" x2="4" y2="12"/><line x1="12" y1="12" x2="8" y2="5"/><line x1="12" y1="12" x2="16" y2="5"/></g>
+      <g class="mark-nodes"><circle cx="20" cy="12" r="1.7"/><circle cx="16" cy="19" r="1.7"/><circle cx="8" cy="19" r="1.7"/><circle cx="4" cy="12" r="1.7"/><circle cx="8" cy="5" r="1.7"/><circle cx="16" cy="5" r="1.7"/></g>
+    </svg>
+    <span>USF</span>
+  </a>
+  <div class="nav-links">
+    <a href="/">Home</a>
+    <a href="#llm">Language model</a>
+  </div>
+  <a class="btn btn-primary nav-cta" href="/app/">Open the console</a>
+</nav>
+
+<main id="main" class="sm" tabindex="-1">
+  <header class="sm-head">
+    <h1>How USF turns market data into a trade</h1>
+    <p>Pick a story to watch it travel through the system, or select any part to see what it does and what it connects to.</p>
+  </header>
+
+  <div class="sm-controls">
+    <div class="sm-stories" id="smStories" role="group" aria-label="Stories"></div>
+    <button class="sm-play" id="smPlay" type="button">Pause</button>
+  </div>
+
+  <div class="sm-caption" id="smCaption">
+    <span class="sm-count" id="smCount"></span>
+    <p id="smText"></p>
+    <div class="sm-steppers">
+      <button type="button" id="smPrev" aria-label="Previous step">Back</button>
+      <button type="button" id="smNext" aria-label="Next step">Next</button>
+    </div>
+  </div>
+
+  <div class="sm-map" id="smMap">
+    <svg class="sm-wires" id="smWires" aria-hidden="true"></svg>
+    <div class="sm-cols" id="smCols"></div>
+    <div class="sm-tag" id="smTag" aria-hidden="true" hidden></div>
+    <section class="sm-base" aria-labelledby="smBaseTitle">
+      <h2 id="smBaseTitle">Running underneath</h2>
+      <div class="sm-base-row" id="smBase"></div>
+    </section>
+  </div>
+
+  <aside class="sm-detail" id="smDetail" aria-live="polite"></aside>
+
+  <section class="sm-llm" id="llm" aria-labelledby="llmTitle">
+    <div>
+      <h2 id="llmTitle">The language model writes. It does not decide.</h2>
+      <p>Every trading decision comes from fixed rules and scores you can inspect. OpenRouter is called only after a buy has filled, to turn the record of that trade into something easy to read.</p>
+    </div>
+    <dl>
+      <div><dt>It receives</dt><dd>The finished trade as text: agent, token, price, size, budget, mode, scores and reason.</dd></div>
+      <div><dt>It returns</dt><dd>A summary of up to three short sentences, saved to the decision log.</dd></div>
+      <div><dt>If it fails</dt><dd>The built-in explanation is saved instead, and the trade is not affected.</dd></div>
+      <div><dt>It can never</dt><dd>Approve, size or cancel a trade, or receive your private key.</dd></div>
+    </dl>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <p class="note">A multi-agent trading platform for Solana. Runs on your own machine.</p>
+    <div class="foot-links">
+      <a href="/">Home</a>
+      <a href="/app/">Console</a>
+    </div>
+  </div>
+  <p class="disclaimer">
+    This software is a personal research project, not financial advice and not an invitation to invest.
+    Automated trading can lose money quickly, and small-cap crypto tokens can lose all of it.
+  </p>
+</footer>
+
+<noscript><p class="sm-noscript">The system map needs JavaScript to draw its connections.</p></noscript>
+<script src="assets/system.js"></script>
+</body>
+</html>

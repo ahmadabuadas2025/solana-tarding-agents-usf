@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import {
-  BUCKET_LABELS, type Allocations, type BucketId, type ConfigResponse, type ListEntry,
+  api, BUCKET_LABELS, type Allocations, type BucketId, type ConfigResponse, type CopyTradeWallets, type Wallet,
 } from '../api';
-import { Card, Empty, shorten } from '../ui';
+import { ago, Card, Empty, shorten, usd } from '../ui';
 
 interface FollowedWallet {
   address: string;
   label: string;
   enabled: boolean;
+  source?: 'manual' | 'auto';
 }
 
 const BUCKETS: BucketId[] = ['copy_trading', 'hot_trading', 'hidden_gems', 'low_market_cap'];
@@ -33,14 +34,16 @@ const RISK_FIELDS: Array<[string, string, string]> = [
 ];
 
 export function Settings({
-  data, lists, onPatch, onAllocations, onFund, onRemoveList,
+  data, wallet, onPatch, onAllocations, onDiscover, onFund, onSaveKey, onRemoveKey,
 }: {
   data: ConfigResponse | null;
-  lists: { blacklist: ListEntry[]; whitelist: ListEntry[] } | null;
+  wallet: Wallet | null;
   onPatch: (patch: unknown) => void;
   onAllocations: (a: Allocations) => void;
+  onDiscover: () => Promise<unknown> | void;
   onFund: (amount: number) => void;
-  onRemoveList: (list: 'blacklist' | 'whitelist', address: string) => void;
+  onSaveKey: (privateKey: string) => Promise<void>;
+  onRemoveKey: () => Promise<void>;
 }) {
   const [alloc, setAlloc] = useState<Allocations | null>(null);
   const [risk, setRisk] = useState<Record<string, number>>({});
@@ -64,6 +67,10 @@ export function Settings({
 
   return (
     <>
+      <div className="section">
+        <WalletKeyCard wallet={wallet} onSave={onSaveKey} onRemove={onRemoveKey} />
+      </div>
+
       <div className="section">
         <Card
           title="Bucket allocation"
@@ -160,38 +167,189 @@ export function Settings({
         <WalletsCard
           wallets={(data.config.agents.copy_trade.followedWallets as FollowedWallet[] | undefined) ?? []}
           onSave={(wallets) => onPatch({ agents: { copy_trade: { followedWallets: wallets } } })}
+          onDiscover={onDiscover}
         />
       </div>
 
-      <div className="section grid k2">
-        <ListCard
-          title="Blacklist"
-          entries={lists?.blacklist ?? []}
-          empty="Nothing blocked. The security agent adds tokens here when it finds a critical flaw."
-          onRemove={(address) => onRemoveList('blacklist', address)}
-        />
-        <ListCard
-          title="Whitelist"
-          entries={lists?.whitelist ?? []}
-          empty="Nothing whitelisted. A whitelist can soften a rules rejection, never a critical one."
-          onRemove={(address) => onRemoveList('whitelist', address)}
-        />
-      </div>
     </>
   );
 }
 
 /**
- * The copy-trade agent copies trades from wallets on this list, and only
- * this list — it never discovers wallets on its own. An empty list is why it
- * runs every cycle scanning zero tokens: there is nothing for it to follow.
+ * The trading wallet's private key.
+ *
+ * The key goes one way: typed here, encrypted, stored, and never sent back.
+ * Once saved, live trading is armed immediately — the Go live button stops
+ * being disabled and no restart is involved. What is shown afterwards is the
+ * derived public address, which is the useful half anyway: it is how you
+ * confirm the right wallet went in.
+ */
+function WalletKeyCard({
+  wallet, onSave, onRemove,
+}: {
+  wallet: Wallet | null;
+  onSave: (privateKey: string) => Promise<void>;
+  onRemove: () => Promise<void>;
+}) {
+  const [entry, setEntry] = useState('');
+  const [reveal, setReveal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+
+  const configured = wallet?.configured ?? false;
+  const balance = wallet?.balance;
+  const showForm = editing || !configured;
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await onSave(entry);
+      setEntry('');
+      setReveal(false);
+      setEditing(false);
+    } catch {
+      // Already surfaced as a toast. Leave the key in the box to be corrected.
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await onRemove();
+      setEditing(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Trading wallet"
+      action={
+        <span className={`tag ${configured ? 'ok' : 'warn'}`}>
+          {configured ? `key stored${wallet?.source === 'env' ? ' (.env)' : ''}` : 'no key'}
+        </span>
+      }
+    >
+      {configured && (
+        <div className="grid k2" style={{ gap: 12, marginBottom: 14 }}>
+          <div>
+            <div className="stat-label">Private key</div>
+            <div className="mono" style={{ fontSize: 15, letterSpacing: 2 }}>
+              ••••••••••••••••••••
+            </div>
+            <div className="faint" style={{ fontSize: 11, marginTop: 3 }}>
+              Encrypted on this machine. It is never shown again or sent to the browser.
+            </div>
+          </div>
+          <div>
+            <div className="stat-label">Wallet address</div>
+            <div className="mono" style={{ fontSize: 12.5, wordBreak: 'break-all' }}>
+              {wallet?.address}
+            </div>
+            <div className="faint" style={{ fontSize: 11, marginTop: 3 }}>
+              {balance?.solBalance != null
+                ? `${balance.solBalance.toFixed(4)} SOL${
+                    balance.balanceUsd != null ? ` · ${usd(balance.balanceUsd)}` : ''
+                  }`
+                : balance?.error
+                  ? `Balance unavailable: ${balance.error}`
+                  : 'Reading the balance…'}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {wallet?.error && (
+        <div className="banner bad" style={{ marginBottom: 14 }}>{wallet.error}</div>
+      )}
+
+      {showForm ? (
+        <>
+          <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
+            Paste the private key of the Solana wallet you want the bot to trade with. Phantom and
+            Solflare copy it as base58; a <code>solana-keygen</code> keyfile array works too. Saving
+            it is all that is needed to go live — there is nothing else to configure.
+          </p>
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            <input
+              type={reveal ? 'text' : 'password'}
+              placeholder="Private key"
+              autoComplete="off"
+              spellCheck={false}
+              value={entry}
+              onChange={(e) => setEntry(e.target.value)}
+              style={{ minWidth: 320, flex: 1, fontFamily: 'var(--mono, monospace)' }}
+            />
+            <button className="btn ghost" type="button" onClick={() => setReveal(!reveal)}>
+              {reveal ? 'Hide' : 'Show'}
+            </button>
+            <button className="btn primary" disabled={busy || !entry.trim()} onClick={() => void save()}>
+              {busy ? 'Saving…' : 'Save key'}
+            </button>
+            {configured && (
+              <button className="btn ghost" disabled={busy} onClick={() => { setEditing(false); setEntry(''); }}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="row">
+          <button className="btn" disabled={busy} onClick={() => setEditing(true)}>
+            Replace key
+          </button>
+          {wallet?.source === 'settings' && (
+            <button className="btn ghost" disabled={busy} onClick={() => void remove()}>
+              Remove key
+            </button>
+          )}
+          <span className="faint" style={{ fontSize: 12 }}>
+            {wallet?.source === 'env'
+              ? 'This key comes from WALLET_PRIVATE_KEY in .env. Saving one here overrides it.'
+              : 'Removing the key drops the bot back to paper mode.'}
+          </span>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * The wallets the copy-trade agent follows. "Auto" rows are replaced by each
+ * top-wallet refresh; wallets added by hand and paused rows are left alone.
  */
 function WalletsCard({
-  wallets, onSave,
-}: { wallets: FollowedWallet[]; onSave: (wallets: FollowedWallet[]) => void }) {
+  wallets, onSave, onDiscover,
+}: {
+  wallets: FollowedWallet[];
+  onSave: (wallets: FollowedWallet[]) => void;
+  onDiscover: () => Promise<unknown> | void;
+}) {
   const [address, setAddress] = useState('');
   const [label, setLabel] = useState('');
   const [error, setError] = useState('');
+  const [status, setStatus] = useState<CopyTradeWallets | null>(null);
+  const [finding, setFinding] = useState(false);
+
+  useEffect(() => {
+    api.copyTradeWallets().then(setStatus).catch(() => setStatus(null));
+  }, [wallets]);
+
+  const discovery = status?.discovery;
+  const scoreOf = (target: string) => status?.followed.find((w) => w.address === target)?.score ?? null;
+
+  const findNow = async () => {
+    setFinding(true);
+    try {
+      await onDiscover();
+      setStatus(await api.copyTradeWallets());
+    } finally {
+      setFinding(false);
+    }
+  };
 
   const add = () => {
     const trimmed = address.trim();
@@ -204,7 +362,7 @@ function WalletsCard({
       return;
     }
     setError('');
-    onSave([...wallets, { address: trimmed, label: label.trim(), enabled: true }]);
+    onSave([...wallets, { address: trimmed, label: label.trim(), enabled: true, source: 'manual' }]);
     setAddress('');
     setLabel('');
   };
@@ -218,19 +376,41 @@ function WalletsCard({
   };
 
   return (
-    <Card title={`Copy trade — followed wallets (${wallets.length})`}>
+    <Card
+      title={`Copy trade — followed wallets (${wallets.length})`}
+      action={
+        <button className="btn primary" disabled={finding || discovery?.running} onClick={() => void findNow()}>
+          {finding || discovery?.running ? 'Finding wallets…' : 'Find top wallets now'}
+        </button>
+      }
+    >
       <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
-        The copy-trade agent only ever watches wallets added here — it never finds them on its own.
-        With none followed, it has nothing to copy and every run scans zero tokens.
+        The top {status?.settings.topN ?? 5} profitable wallets are refreshed every{' '}
+        {status?.settings.intervalHours ?? 24} hours. Fewer are followed when fewer qualify.
+        Wallets you add by hand are always kept.
       </p>
+      <p className="faint" style={{ fontSize: 12 }}>
+        {discovery?.lastRunAt
+          ? `Last refresh ${ago(discovery.lastRunAt)}: ${discovery.lastStatus}` +
+            (discovery.notes ? `, ${discovery.notes.ranked.length} of ${discovery.notes.candidatesScored} wallets qualified` : '')
+          : 'No refresh has run yet.'}
+        {discovery?.nextRunAt ? ` · next ${new Date(discovery.nextRunAt).toLocaleString()}` : ''}
+      </p>
+      {discovery?.lastStatus === 'error' && discovery.lastError && (
+        <p style={{ color: 'var(--bad, #e5484d)', fontSize: 12 }}>{discovery.lastError}</p>
+      )}
       {wallets.length === 0 ? (
-        <Empty>No wallets followed yet. Paste one below to start watching it.</Empty>
+        <Empty>No wallets followed yet. Find the top wallets or paste one below.</Empty>
       ) : (
         wallets.map((wallet) => (
           <div className="bucket-row" key={wallet.address}>
             <div className="bucket-name">
               <b>{wallet.label || shorten(wallet.address, 6)}</b>
-              <span className="faint mono" style={{ fontSize: 11 }}>{shorten(wallet.address, 6)}</span>
+              <span className="faint mono" style={{ fontSize: 11 }}>
+                {shorten(wallet.address, 6)}
+                {` · ${wallet.source === 'auto' ? 'auto' : 'manual'}`}
+                {scoreOf(wallet.address) != null && ` · score ${scoreOf(wallet.address)!.toFixed(0)}`}
+              </span>
             </div>
             <div className="row" style={{ gap: 8 }}>
               <button className="btn ghost" style={{ padding: '4px 10px', fontSize: 11 }} onClick={() => toggle(wallet.address)}>
@@ -263,30 +443,3 @@ function WalletsCard({
   );
 }
 
-function ListCard({
-  title, entries, empty, onRemove,
-}: { title: string; entries: ListEntry[]; empty: string; onRemove: (a: string) => void }) {
-  return (
-    <Card title={`${title} (${entries.length})`}>
-      {entries.length === 0 ? (
-        <Empty>{empty}</Empty>
-      ) : (
-        entries.map((entry) => (
-          <div className="bucket-row" key={entry.tokenAddress}>
-            <div className="bucket-name">
-              <b>{entry.symbol || shorten(entry.tokenAddress, 6)}</b>
-              <span className="faint" style={{ fontSize: 11 }}>{entry.reason || entry.source}</span>
-            </div>
-            <button
-              className="btn ghost"
-              style={{ padding: '4px 10px', fontSize: 11 }}
-              onClick={() => onRemove(entry.tokenAddress)}
-            >
-              Remove
-            </button>
-          </div>
-        ))
-      )}
-    </Card>
-  );
-}

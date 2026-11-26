@@ -43,17 +43,21 @@ export class HotTradeAgent extends BaseAgent {
     const cfg = this.deps.config.get().agents.hot_trade;
     const now = this.deps.clock.now();
 
-    // 1. Market data.
-    const candidates = await this.market.discover();
+    // 1. Market data: the shared discovery sweep, plus the watchlist looked
+    // up directly so an established token is evaluated every cycle even when
+    // it does not rank into that sweep.
+    const candidates = await this.withWatchlist(await this.market.discover());
     const scores: number[] = [];
     const signals = [];
     let rejected = 0;
+
+    const watched = new Set(cfg.watchlist);
 
     for (const token of candidates) {
       // 2-7. Cheap structural filters first. Every one of these is free, and
       // running them before the security call keeps the provider budget for
       // tokens that could actually be traded.
-      const verdict = this.screen(token, cfg, now);
+      const verdict = this.screen(token, cfg, now, watched.has(token.address));
       if (!verdict.pass) {
         rejected += 1;
         this.logRejection(token, verdict.reason ?? 'failed the structural screen');
@@ -147,12 +151,44 @@ export class HotTradeAgent extends BaseAgent {
     };
   }
 
-  /** The structural screen. Pure, so it is directly unit testable. */
+  /**
+   * Add the watchlist to a candidate list, without duplicating anything
+   * discovery already found.
+   *
+   * The quote asset is filtered out rather than trusted to fail downstream: a
+   * BUY on it would swap SOL for SOL, which the router cannot price and which
+   * would burn a cycle producing a confusing rejection every scan.
+   */
+  private async withWatchlist(
+    discovered: TokenMarketSnapshot[],
+  ): Promise<TokenMarketSnapshot[]> {
+    const cfg = this.deps.config.get();
+    const quoteMint = cfg.execution.quoteMint;
+    const seen = new Set(discovered.map((t) => t.address));
+    const missing = cfg.agents.hot_trade.watchlist.filter(
+      (mint) => mint !== quoteMint && !seen.has(mint),
+    );
+    if (missing.length === 0) return discovered;
+
+    const snapshots = await this.market.refresh(missing);
+    return [...discovered, ...snapshots.values()];
+  }
+
+  /**
+   * The structural screen. Pure, so it is directly unit testable.
+   *
+   * `watched` selects the gentler watchlist thresholds. Only this pre-filter
+   * changes — security, scoring and risk are untouched either way.
+   */
   screen(
     token: TokenMarketSnapshot,
-    cfg: ReturnType<ConfigOf>['agents']['hot_trade'],
+    config: ReturnType<ConfigOf>['agents']['hot_trade'],
     now: number,
+    watched = false,
   ): { pass: boolean; reason?: string; spike?: number; buySellRatio?: number } {
+    const relaxed = watched && config.watchlistScreen.enabled;
+    const cfg = relaxed ? { ...config, ...config.watchlistScreen } : config;
+
     if (token.liquidityUsd < cfg.minLiquidityUsd) {
       return { pass: false, reason: 'liquidity below floor' };
     }

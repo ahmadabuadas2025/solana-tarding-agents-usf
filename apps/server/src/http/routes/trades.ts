@@ -4,13 +4,24 @@ import type { App } from '../../app.js';
 import { trades, transactions } from '../../db/schema.js';
 
 export async function registerTradeRoutes(server: FastifyInstance, app: App): Promise<void> {
-  server.get<{ Querystring: { limit?: string; agent?: string; bucket?: string } }>(
+  /**
+   * Trades for the mode currently in force.
+   *
+   * Paper and live trades share one table, so an unfiltered read reports
+   * simulated fills as part of a live record. `mode=all` is there for anyone
+   * who genuinely wants both, but the dashboard asks for neither and so gets
+   * the mode it is running in.
+   */
+  server.get<{ Querystring: { limit?: string; agent?: string; bucket?: string; mode?: string } }>(
     '/trades',
     async (request) => {
       const limit = Math.min(Number(request.query.limit ?? 100), 500);
       const conditions = [];
       if (request.query.agent) conditions.push(eq(trades.agent, request.query.agent));
       if (request.query.bucket) conditions.push(eq(trades.bucket, request.query.bucket));
+      if (request.query.mode !== 'all') {
+        conditions.push(eq(trades.mode, request.query.mode ?? app.config.effectiveMode()));
+      }
       const where = conditions.length > 0 ? sql.join(conditions, sql` AND `) : undefined;
       return app.db.db
         .select()
@@ -22,9 +33,13 @@ export async function registerTradeRoutes(server: FastifyInstance, app: App): Pr
     },
   );
 
-  /** Headline numbers for the trade-history panel. */
-  server.get('/trades/summary', async () => {
-    const all = app.db.db.select().from(trades).all();
+  /** Headline numbers for the trade-history panel, for the mode in force. */
+  server.get<{ Querystring: { mode?: string } }>('/trades/summary', async (request) => {
+    const mode = request.query.mode ?? app.config.effectiveMode();
+    const all =
+      mode === 'all'
+        ? app.db.db.select().from(trades).all()
+        : app.db.db.select().from(trades).where(eq(trades.mode, mode)).all();
     const sells = all.filter((t) => t.side === 'sell');
     const wins = sells.filter((t) => t.realizedPnlUsd > 0);
     const losses = sells.filter((t) => t.realizedPnlUsd < 0);

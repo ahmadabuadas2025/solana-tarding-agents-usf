@@ -4,7 +4,7 @@
  * One place that knows how to talk to the server, so a route change is a
  * one-line edit rather than a hunt through components.
  */
-const BASE = '/api';
+import { apiBase, apiToken } from './connection';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Only declare a JSON body when there actually is one. Fastify rejects a
@@ -12,8 +12,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // every POST and DELETE that takes no arguments.
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) ?? {}) };
   if (init?.body != null) headers['content-type'] = 'application/json';
+  const token = apiToken();
+  if (token) headers.authorization = `Bearer ${token}`;
 
-  const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  const res = await fetch(`${apiBase()}${path}`, { ...init, headers });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
     throw new Error(body?.message ?? `Request failed with ${res.status}`);
@@ -35,6 +37,12 @@ export const api = {
   activity: (kind?: 'http' | 'log') =>
     request<ActivityResponse>(`/activity?limit=250${kind ? `&kind=${kind}` : ''}`),
   clearActivity: () => request<{ ok: boolean }>('/activity', { method: 'DELETE' }),
+  wallet: (refresh = false) => request<Wallet>(`/wallet${refresh ? '?refresh=true' : ''}`),
+  agentRuns: (id: string) => request<AgentRun[]>(`/agents/${id}/runs`),
+  social: () => request<SocialCatch[]>('/social?limit=24'),
+  signals: () => request<SignalRow[]>('/signals?limit=60'),
+  copyTradeWallets: () => request<CopyTradeWallets>('/copy-trade/wallets'),
+  discoverWallets: () => request<{ ok: boolean }>('/copy-trade/discover', { method: 'POST' }),
 
   patchConfig: (patch: unknown) =>
     request<{ config: TradingConfig }>('/config', { method: 'PATCH', body: JSON.stringify(patch) }),
@@ -45,9 +53,13 @@ export const api = {
       method: 'POST', body: JSON.stringify({ engaged }),
     }),
   setMode: (mode: 'paper' | 'live') =>
-    request<{ requestedMode: string; effectiveMode: string; ready: boolean; blockers: string[] }>(
-      '/control/mode', { method: 'POST', body: JSON.stringify({ mode }) },
-    ),
+    request<{
+      requestedMode: string; effectiveMode: string; ready: boolean; blockers: string[];
+      funded: { source: 'wallet' | 'paper'; balanceUsd: number; solBalance: number | null } | null;
+    }>('/control/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
+  saveWalletKey: (privateKey: string) =>
+    request<Wallet>('/wallet/key', { method: 'PUT', body: JSON.stringify({ privateKey }) }),
+  removeWalletKey: () => request<Wallet>('/wallet/key', { method: 'DELETE' }),
   closeAll: (reason: string) =>
     request<{ closed: number }>('/control/close-all', { method: 'POST', body: JSON.stringify({ reason }) }),
   runAgent: (id: string) => request<{ ok: boolean; message: string }>(`/agents/${id}/run`, { method: 'POST' }),
@@ -62,13 +74,32 @@ export const api = {
 export type BucketId = 'copy_trading' | 'hot_trading' | 'hidden_gems' | 'low_market_cap';
 export type Allocations = Record<BucketId, number>;
 
+export interface WalletBalance {
+  address: string | null;
+  solBalance: number | null;
+  solPriceUsd: number | null;
+  balanceUsd: number | null;
+  fetchedAt: number | null;
+  error: string | null;
+}
+
+export interface Wallet {
+  configured: boolean;
+  /** The public address. The private key is never sent back by the server. */
+  address: string | null;
+  /** 'settings' when saved from this dashboard, 'env' when it came from .env. */
+  source: 'settings' | 'env' | null;
+  error: string | null;
+  balance: WalletBalance;
+}
+
 export interface Status {
   mode: 'paper' | 'live';
   configuredMode: 'paper' | 'live';
   liveReady: boolean;
   liveBlockers: string[];
   killSwitch: boolean;
-  wallet: { configured: boolean; address: string | null; error: string | null };
+  wallet: Wallet;
   providers: Array<{ name: string; role: string; configured: boolean; reachable: boolean | null }>;
   tokensTracked: number;
   scheduler: Array<{
@@ -129,6 +160,56 @@ export interface AgentRow {
   degradedReason: string | null;
 }
 
+/**
+ * A candidate that made it past an agent's own screen and became a proposal.
+ * `rejectionStage` says which gate turned it away; null means it went through.
+ */
+export interface SignalRow {
+  id: string;
+  agent: string;
+  tokenSymbol: string;
+  tokenAddress: string;
+  action: string;
+  score: number;
+  confidence: number;
+  status: 'pending' | 'approved' | 'rejected' | 'executed' | 'failed';
+  rejectionStage:
+    | 'security' | 'risk' | 'portfolio' | 'execution'
+    | 'duplicate' | 'kill_switch' | 'mode' | null;
+  rejectionReason: string | null;
+  reason: string;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+/** One token the social agent scored. All five scores are 0-100. */
+export interface SocialCatch {
+  tokenAddress: string;
+  symbol: string;
+  mentionScore: number;
+  sentimentScore: number;
+  trendScore: number;
+  sourceQualityScore: number;
+  spamScore: number;
+  fetchedAt: number;
+}
+
+/** One scheduled or hand-triggered scan, newest first from /agents/:id/runs. */
+export interface AgentRun {
+  id: number;
+  agent: string;
+  status: 'running' | 'ok' | 'error' | 'skipped';
+  startedAt: number;
+  finishedAt: number | null;
+  durationMs: number | null;
+  tokensScanned: number;
+  signalsGenerated: number;
+  tradesExecuted: number;
+  rejected: number;
+  avgScore: number | null;
+  error: string | null;
+}
+
 export interface TokenRow {
   address: string; symbol: string; name: string;
   priceUsd: number | null; marketCapUsd: number | null; liquidityUsd: number | null;
@@ -157,6 +238,19 @@ export interface EventRow {
   id: number; level: string; category: string; agent: string | null;
   tokenAddress: string | null; signalId: string | null;
   message: string; payload: Record<string, unknown> | null; createdAt: number;
+}
+
+export interface CopyTradeWallets {
+  discovery: {
+    running: boolean;
+    lastRunAt: number | null;
+    lastStatus: string | null;
+    lastError: string | null;
+    nextRunAt: number | null;
+    notes: { candidatesScored: number; ranked: Array<{ address: string }> } | null;
+  };
+  settings: { enabled: boolean; topN: number; intervalHours: number };
+  followed: Array<{ address: string; score: number | null }>;
 }
 
 export interface HttpActivity {

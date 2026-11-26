@@ -6,7 +6,7 @@ import { AppError } from '../core/errors.js';
 import type { BucketId, BucketState, PortfolioState, Position } from '../core/types.js';
 import { BUCKETS, BUCKET_LABELS } from '../core/types.js';
 import type { Db } from '../db/client.js';
-import { pnlSnapshots, portfolioBuckets, positions } from '../db/schema.js';
+import { pnlSnapshots, portfolioBuckets, positions, trades } from '../db/schema.js';
 
 /**
  * Portfolio Manager.
@@ -147,11 +147,34 @@ export class PortfolioManager {
     return roundUsd(this.openPositions().reduce((acc, p) => acc + p.costBasisUsd, 0));
   }
 
+  /**
+   * Realised P&L per bucket for one mode, read back from the trades that
+   * produced it.
+   *
+   * The running tally on `portfolio_buckets` cannot answer this: it is one
+   * number covering both books, so in live mode it reports profits that were
+   * made on paper. The trades table already records which mode each fill
+   * happened in, so it is the only source that can separate them.
+   */
+  private realizedByBucket(mode: 'paper' | 'live'): Map<string, number> {
+    const rows = this.db
+      .select({
+        bucket: trades.bucket,
+        realized: sql<number>`COALESCE(SUM(${trades.realizedPnlUsd}), 0)`,
+      })
+      .from(trades)
+      .where(eq(trades.mode, mode))
+      .groupBy(trades.bucket)
+      .all();
+    return new Map(rows.map((r) => [r.bucket, Number(r.realized)]));
+  }
+
   /** Full state, with positions marked against the supplied prices. */
   getState(marks: Map<string, number> = new Map()): PortfolioState {
     const cfg = this.config.get();
     const bucketRows = this.db.select().from(portfolioBuckets).all();
     const open = this.openPositions();
+    const realized = this.realizedByBucket(this.config.effectiveMode());
 
     const buckets: BucketState[] = [];
     let totalCash = 0;
@@ -180,11 +203,12 @@ export class PortfolioManager {
       const reserved = roundUsd(
         Math.min(row.cashUsd, (allocatedUsd * cfg.portfolio.cashBufferPct) / 100),
       );
+      const bucketRealized = realized.get(bucket) ?? 0;
       totalCash += row.cashUsd;
       totalReserved += reserved;
       totalInvested += invested;
       totalUnrealized += unrealized;
-      totalRealized += row.realizedPnlUsd;
+      totalRealized += bucketRealized;
 
       buckets.push({
         bucket,
@@ -195,7 +219,7 @@ export class PortfolioManager {
         spendableUsd: roundUsd(Math.max(0, row.cashUsd - reserved)),
         investedUsd: invested,
         unrealizedPnlUsd: unrealized,
-        realizedPnlUsd: roundUsd(row.realizedPnlUsd),
+        realizedPnlUsd: roundUsd(bucketRealized),
         openPositions: bucketPositions.length,
       });
     }
@@ -290,6 +314,67 @@ export class PortfolioManager {
     if (start <= 0) return 0;
     const change = ((state.totalValueUsd - start) / start) * 100;
     return change < 0 ? Math.abs(change) : 0;
+  }
+
+  /**
+   * Open a fresh set of books at a new starting total.
+   *
+   * Paper and live share one ledger, so switching between them has to move
+   * the cash and the day's baseline together. Leaving the snapshot alone
+   * means "today" is still measured from the previous book — which is how a
+   * $10,000 simulated balance against a $9 wallet became a 99.91% daily loss.
+   *
+   * Realised P&L is not touched here: it is derived per mode in `getState`,
+   * so each book keeps its own record across a switch rather than being
+   * wiped. Open positions are left alone — their cost basis is already out of
+   * cash — and the caller refuses the reset while any are open.
+   */
+  resetBooks(totalUsd: number): void {
+    const allocations = this.config.get().portfolio.allocations;
+    const total = roundUsd(Math.max(0, totalUsd));
+    const now = this.clock.now();
+
+    this.db.transaction((tx) => {
+      for (const bucket of BUCKETS) {
+        tx.update(portfolioBuckets)
+          .set({
+            cashUsd: roundUsd((total * allocations[bucket]) / 100),
+            updatedAt: now,
+          })
+          .where(eq(portfolioBuckets.id, bucket))
+          .run();
+      }
+    });
+
+    // Rebaseline today so the daily figure and the drawdown start from this
+    // book rather than the one before it. Written explicitly rather than left
+    // absent: snapshotDaily() carries the previous peak forward when today's
+    // row is missing, which would reinstate the old high water mark.
+    this.rebaselineDay(total, now);
+  }
+
+  private rebaselineDay(equityUsd: number, now: number): void {
+    const day = this.dayKey(now);
+    const existing = this.db
+      .select()
+      .from(pnlSnapshots)
+      .where(and(eq(pnlSnapshots.day, day), sql`${pnlSnapshots.bucket} IS NULL`))
+      .get();
+
+    const values = {
+      startEquityUsd: equityUsd,
+      equityUsd,
+      peakEquityUsd: equityUsd,
+      realizedPnlUsd: 0,
+      unrealizedPnlUsd: 0,
+      updatedAt: now,
+    };
+
+    if (existing) {
+      this.db.update(pnlSnapshots).set(values).where(eq(pnlSnapshots.id, existing.id)).run();
+      return;
+    }
+    this.db.insert(pnlSnapshots).values({ day, bucket: null, ...values }).run();
   }
 
   /** Deposit or withdraw, split across buckets by their allocations. */

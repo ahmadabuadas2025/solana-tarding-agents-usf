@@ -103,6 +103,9 @@ body::before {
 .nav button:hover { background: var(--panel); color: var(--text); }
 .nav button.on { background: var(--panel-2); color: var(--text); font-weight: 600; }
 .nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nav a { color: var(--text-dim); padding: 9px 12px; border-radius: 9px; text-decoration: none; }
+.nav a:hover { background: var(--panel); color: var(--text); }
+.nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .main { flex: 1; padding: 24px 28px 64px; max-width: 1500px; min-width: 0; }
 
@@ -409,4 +412,462 @@ details > summary:hover { color: var(--text); }
 .build-stamp span { opacity: 0.75; }
 @media (max-width: 860px) {
   .build-stamp { margin-top: 12px; padding-top: 10px; }
+}
+
+/* ============================================================== agent floor
+   The Agents page reads as one live system rather than a list of cards.
+   Everything is prefixed .ag- so it cannot leak into the other panels, and
+   every animation is driven by real state - a filling ring is a scan actually
+   approaching. The global prefers-reduced-motion rule above already
+   neutralises all of it for anyone who asks for that. */
+
+.ag-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+.ag-pulse { position: relative; overflow: hidden; }
+.ag-pulse-value {
+  font-family: var(--display);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-top: 4px;
+}
+.ag-pulse-value.accent { color: var(--accent); }
+/* A scan in flight gets a slow sweep, so "something is happening" is legible
+   from across the room without reading a number. */
+.ag-pulse.live::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(79,216,232,0.10) 50%, transparent 70%);
+  animation: ag-sweep 2.6s var(--ease) infinite;
+  pointer-events: none;
+}
+@keyframes ag-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+
+/* --- live flow ---
+   Gates in a row, wires between them, one travelling dot per real decision.
+   Green carries on, red dies at the gate that refused it. */
+.ag-flow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.ag-flow-cell { display: flex; align-items: flex-start; flex: 0 0 auto; }
+/* An explicit width, because the column sizes to its widest child otherwise
+   and a long rejection reason would push one column over its neighbour. */
+.ag-column { display: flex; flex-direction: column; gap: 8px; flex: 0 0 158px; width: 158px; }
+
+/* The wire sits level with the middle of the gate, not the whole column. */
+.ag-wire { position: relative; flex: 0 0 62px; width: 62px; height: 2px; margin-top: 46px; }
+.ag-wire-line {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--line), var(--line-bright), var(--line));
+}
+
+/* A travelling decision, labelled with the token it is about. */
+.ag-chip {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%);
+  padding: 2px 6px;
+  border-radius: 20px;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  animation: ag-chip-pass 1.9s var(--ease) forwards;
+}
+.ag-chip.ok {
+  color: #04150e;
+  background: var(--up);
+  box-shadow: 0 0 10px -1px rgba(63,217,160,0.8);
+}
+/* A refusal carries on to the gate, then falls into the box beneath it. */
+.ag-chip.no {
+  color: #1b0409;
+  background: var(--down);
+  box-shadow: 0 0 10px -1px rgba(255,107,129,0.8);
+  animation-name: ag-chip-drop;
+}
+@keyframes ag-chip-pass {
+  0%   { left: 0;    top: 50%; opacity: 0; }
+  10%  {                       opacity: 1; }
+  80%  { left: 100%; top: 50%; opacity: 1; }
+  100% { left: 100%; top: 50%; opacity: 0; }
+}
+@keyframes ag-chip-drop {
+  0%   { left: 0;    top: 50%;  opacity: 0; }
+  10%  {                        opacity: 1; }
+  62%  { left: 100%; top: 50%;  opacity: 1; }
+  100% { left: 100%; top: 190%; opacity: 0; }
+}
+
+.ag-gate {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  text-align: center;
+  transition: border-color 260ms var(--ease), box-shadow 260ms var(--ease);
+}
+.ag-gate.hot { border-color: var(--line-bright); }
+.ag-gate.busy {
+  border-color: var(--cyan);
+  box-shadow: 0 0 14px -2px rgba(79,216,232,0.45);
+}
+.ag-gate-name { font-family: var(--display); font-size: 13.5px; font-weight: 600; }
+.ag-gate-hint { font-size: 10px; margin-top: 2px; line-height: 1.35; }
+.ag-gate.idle { opacity: 0.62; }
+/* The source node breathes while any agent is mid-scan. */
+.ag-gate.pulsing { border-color: var(--up); animation: ag-gate-breathe 1.8s ease-in-out infinite; }
+@keyframes ag-gate-breathe {
+  50% { box-shadow: 0 0 16px -2px rgba(63,217,160,0.55); }
+}
+.ag-gate-counts {
+  margin-top: 7px;
+  font-size: 12.5px;
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+}
+.ag-gate-note {
+  font-size: 10px;
+  color: var(--warn);
+  margin-top: 3px;
+}
+
+/* The source node: three lamps cycling while the agents sit between scans,
+   switching to a faster green cycle once one is actually running. */
+.ag-wait { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.ag-wait i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  animation: ag-wait-blink 1.5s ease-in-out infinite;
+}
+.ag-wait i:nth-child(2) { animation-delay: 0.22s; }
+.ag-wait i:nth-child(3) { animation-delay: 0.44s; }
+.ag-wait em { font-style: normal; color: var(--text-faint); margin-left: 3px; }
+.ag-wait.working i { background: var(--up); animation-duration: 0.7s; }
+.ag-wait.working em { color: var(--up); }
+@keyframes ag-wait-blink {
+  0%, 100% { opacity: 0.22; transform: scale(0.8); }
+  50%      { opacity: 1;    transform: scale(1.15); }
+}
+/* Where refusals land: what this gate turned away, and why. */
+.ag-reject {
+  width: 100%;
+  min-width: 0;
+  min-height: 74px;
+  padding: 7px 8px;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px dashed var(--line);
+  background: rgba(255, 107, 129, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ag-reject.empty {
+  background: transparent;
+  align-items: center;
+  justify-content: center;
+}
+.ag-reject-idle {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--text-faint);
+  text-align: center;
+}
+.ag-reject-row {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 9px;
+  line-height: 1.3;
+  animation: ag-in 400ms var(--ease);
+}
+.ag-reject-row b {
+  color: var(--down);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-reject-row span {
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* --- social influence ---
+   Catches on the left, a fan of wires on the right carrying them into the
+   agents that weight them. Wire thickness and pulse speed are the real
+   configured weight, so "barely listens" looks like barely listens. */
+.ag-social-intro { margin: 0 0 14px; font-size: 12.5px; max-width: 72ch; }
+.ag-social { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+.ag-social-catches { display: flex; flex-direction: column; gap: 7px; }
+
+.ag-catch {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  transition: border-color 400ms var(--ease);
+}
+/* Written by the run that just finished, rather than a cached older score. */
+.ag-catch.fresh { border-color: var(--cyan); animation: ag-catch-in 900ms var(--ease); }
+@keyframes ag-catch-in {
+  from { opacity: 0; transform: translateX(-8px); box-shadow: 0 0 18px -4px var(--cyan); }
+}
+.ag-catch-head { display: flex; align-items: baseline; gap: 9px; font-size: 12.5px; }
+/* The plain-language read of the five numbers, which is the part worth
+   seeing first; the numbers themselves sit under it. */
+.ag-catch-verdict { flex: 1; font-size: 11px; min-width: 0; }
+.ag-catch-verdict.up { color: var(--up); }
+.ag-catch-verdict.down { color: var(--down); }
+.ag-catch-verdict.dim { color: var(--text-faint); }
+.ag-catch-age { font-size: 10px; flex: 0 0 auto; }
+
+.ag-catch-metrics { display: flex; gap: 10px; margin-top: 7px; }
+.ag-catch-metric { flex: 1; min-width: 0; }
+.ag-catch-metric-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  margin-bottom: 3px;
+}
+.ag-catch-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255,255,255,0.06);
+  overflow: hidden;
+}
+.ag-catch-fill { display: block; height: 100%; border-radius: 2px; transition: width 600ms var(--ease); }
+.ag-catch-fill.m { background: var(--cyan); }
+.ag-catch-fill.s { background: var(--up); }
+.ag-catch-fill.t { background: var(--violet); }
+.ag-catch-fill.x { background: var(--down); }
+
+.ag-fan { position: relative; }
+.ag-fan-svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ag-fan-wire { fill: none; stroke: var(--line-bright); opacity: 0.55; }
+.ag-fan-pulse {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-linecap: round;
+  stroke-dasharray: 16 260;
+  animation: ag-fan-run linear infinite;
+  filter: drop-shadow(0 0 4px rgba(79,216,232,0.8));
+}
+@keyframes ag-fan-run { from { stroke-dashoffset: 276; } to { stroke-dashoffset: 0; } }
+.ag-fan-source { fill: var(--cyan); }
+.ag-fan-halo {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 2;
+  transform-origin: 26px 50%;
+  animation: ag-fan-halo 2.4s var(--ease) infinite;
+}
+@keyframes ag-fan-halo {
+  from { opacity: 0.8; transform: scale(1); }
+  to   { opacity: 0;   transform: scale(2.4); }
+}
+
+.ag-fan-targets { position: absolute; inset: 0; pointer-events: none; }
+.ag-fan-target {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  min-width: 152px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: border-color 180ms var(--ease);
+}
+.ag-fan-target:hover { border-color: var(--cyan); }
+.ag-fan-name { white-space: nowrap; }
+.ag-fan-share { color: var(--cyan); font-size: 12px; }
+
+@media (max-width: 900px) {
+  .ag-social { grid-template-columns: 1fr; }
+  .ag-fan { max-width: 320px; margin: 0 auto; }
+}
+
+/* --- agent nodes --- */
+.ag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(370px, 1fr)); gap: 14px; }
+.ag-node {
+  position: relative;
+  border-left: 2px solid var(--line-bright);
+  transition: border-color 200ms var(--ease), box-shadow 200ms var(--ease);
+}
+.ag-node.ok { border-left-color: var(--up); }
+.ag-node.run { border-left-color: var(--warn); }
+.ag-node.bad { border-left-color: var(--down); }
+.ag-node.off { border-left-color: var(--line); }
+.ag-node.focused { box-shadow: 0 0 0 1px rgba(79,216,232,0.45); }
+.ag-node-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.ag-node-name { font-family: var(--display); font-size: 16px; font-weight: 600; }
+.ag-node-sub { font-size: 11px; }
+.ag-note { margin-bottom: 10px; }
+
+.ag-dial { width: 44px; height: 44px; flex: 0 0 44px; }
+.ag-dial-track { fill: none; stroke: var(--line); stroke-width: 3; }
+.ag-dial-arc {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dasharray 900ms linear;
+}
+.ag-dial.ok .ag-dial-arc { stroke: var(--up); }
+.ag-dial.run .ag-dial-arc { stroke: var(--warn); }
+.ag-dial.bad .ag-dial-arc { stroke: var(--down); }
+.ag-dial.off .ag-dial-arc { stroke: var(--line-bright); }
+.ag-dial-core { fill: var(--line-bright); }
+.ag-dial.ok .ag-dial-core { fill: var(--up); }
+.ag-dial.run .ag-dial-core { fill: var(--warn); animation: ag-throb 1s ease-in-out infinite; }
+.ag-dial.bad .ag-dial-core { fill: var(--down); }
+/* Mid-scan there is no target to fill toward, so the ring spins instead of
+   pretending to know how far along it is. */
+.ag-dial.spin { animation: ag-rotate 1.4s linear infinite; transform-origin: 50% 50%; }
+@keyframes ag-rotate { to { transform: rotate(360deg); } }
+@keyframes ag-throb { 50% { opacity: 0.35; } }
+
+.ag-spark {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 52px;
+  padding: 6px 8px;
+  margin-bottom: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.ag-spark.empty {
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-family: var(--mono);
+}
+.ag-spark-bar {
+  flex: 1;
+  min-width: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--cyan-dim);
+  transition: height 500ms var(--ease);
+}
+.ag-spark-bar.sig { background: var(--accent); }
+.ag-spark-bar.err { background: var(--down); }
+
+.ag-node-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 12px;
+  margin-bottom: 14px;
+}
+.ag-stat-value { font-size: 14px; }
+.ag-stat-value.accent { color: var(--accent); }
+.ag-node-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-mini { padding: 4px 10px; font-size: 11px; }
+
+/* --- stream + providers --- */
+.ag-split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 14px; }
+.ag-stream { max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
+.ag-stream-row {
+  display: grid;
+  grid-template-columns: 70px 76px 1fr;
+  gap: 9px;
+  align-items: baseline;
+  padding: 5px 6px;
+  border-radius: 5px;
+  font-size: 12.5px;
+  animation: ag-in 320ms var(--ease);
+}
+.ag-stream-row:hover { background: var(--panel-2); }
+.ag-stream-row.lvl-warn { background: rgba(255,180,84,0.06); }
+.ag-stream-row.lvl-error { background: rgba(255,107,129,0.09); }
+@keyframes ag-in { from { opacity: 0; transform: translateY(-3px); } }
+.ag-stream-time { font-size: 10.5px; color: var(--text-faint); }
+.ag-stream-cat {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-faint);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 4px;
+  text-align: center;
+}
+.ag-stream-cat.c-security { color: var(--warn); border-color: rgba(255,180,84,0.35); }
+.ag-stream-cat.c-execution { color: var(--up); border-color: rgba(63,217,160,0.35); }
+.ag-stream-cat.c-signal { color: var(--cyan); border-color: rgba(79,216,232,0.35); }
+.ag-stream-cat.c-risk { color: var(--accent); border-color: rgba(255,92,122,0.35); }
+.ag-stream-msg { color: var(--text-dim); overflow-wrap: anywhere; }
+
+.ag-prov { display: flex; flex-direction: column; gap: 12px; }
+.ag-prov-row { display: grid; grid-template-columns: 1fr 88px 56px; gap: 10px; align-items: center; }
+.ag-prov-name { display: flex; flex-direction: column; min-width: 0; font-size: 12.5px; }
+.ag-prov-track { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.ag-prov-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--cyan-dim), var(--cyan));
+  transition: width 600ms var(--ease);
+}
+.ag-prov-fill.err { background: linear-gradient(90deg, var(--accent-dim), var(--down)); }
+.ag-prov-count { font-size: 12px; text-align: right; }
+
+@media (max-width: 1100px) {
+  .ag-split { grid-template-columns: 1fr; }
+}
+/* Narrow screens turn the flow vertical rather than shrinking the gates past
+   readability; the dots then travel downward instead of across. */
+@media (max-width: 860px) {
+  .ag-flow { flex-direction: column; overflow-x: visible; }
+  .ag-flow-cell { flex-direction: column; align-items: stretch; }
+  .ag-wire { width: 2px; height: 30px; min-width: 0; flex: 0 0 30px; margin: 0 auto; }
+  .ag-wire-line { background: linear-gradient(180deg, var(--line), var(--line-bright), var(--line)); }
+  .ag-chip { left: 50%; top: 0; animation-name: ag-chip-pass-y; }
+  .ag-chip.no { animation-name: ag-chip-pass-y; }
+  @keyframes ag-chip-pass-y {
+    0%   { top: 0;    opacity: 0; }
+    12%  {            opacity: 1; }
+    80%  { top: 100%; opacity: 1; }
+    100% { top: 100%; opacity: 0; }
+  }
+  .ag-gate, .ag-column { min-width: 0; max-width: none; }
+  .ag-reject { min-height: 0; }
+}
+@media (max-width: 620px) {
+  .ag-node-stats { grid-template-columns: repeat(2, 1fr); }
 }

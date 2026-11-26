@@ -8,7 +8,8 @@ import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-or
  * Money is REAL in USD; SQLite has no decimal type, and every write goes
  * through roundUsd() so the books stay at cent precision.
  *
- * No table in here holds a secret. Wallets are stored by public address only.
+ * The `wallets` table holds public addresses only. The one place a secret is
+ * persisted is `secrets`, and it holds ciphertext, never a plaintext value.
  */
 
 const now = sql`(unixepoch() * 1000)`;
@@ -20,7 +21,7 @@ export const users = sqliteTable('users', {
   createdAt: integer('created_at').notNull().default(now),
 });
 
-/** Public wallet addresses only. Private keys live in the environment. */
+/** Public wallet addresses only. Private keys live in `secrets`, encrypted. */
 export const wallets = sqliteTable(
   'wallets',
   {
@@ -354,6 +355,16 @@ export const settings = sqliteTable('settings', {
   id: integer('id').primaryKey(),
   config: text('config', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
   version: integer('version').notNull().default(1),
+  updatedAt: integer('updated_at').notNull().default(now),
+});
+
+/**
+ * Encrypted secrets, keyed by name. Values are AES-256-GCM ciphertext and are
+ * never served by the API — see `wallet/key-store.ts`.
+ */
+export const secrets = sqliteTable('secrets', {
+  name: text('name').primaryKey(),
+  value: text('value').notNull(),
   updatedAt: integer('updated_at').notNull().default(now),
 });
 

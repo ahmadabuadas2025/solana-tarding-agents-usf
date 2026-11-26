@@ -1,0 +1,34 @@
+# Netlify hosts the static parts only: the landing page, the system map and
+# the console UI. The trading server (agents, SQLite, wallet, API keys) keeps
+# running on your own machine or VPS; the console connects to it from the
+# "Server connection" tab. No secret is needed, or should be set, here.
+
+[build]
+  command = "npm -w @usf/dashboard run build && node scripts/build-netlify.mjs"
+  publish = "netlify-dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/app"
+  to = "/app/"
+  status = 301
+
+# The console is a single-page app.
+[[redirects]]
+  from = "/app/*"
+  to = "/app/index.html"
+  status = 200
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+
+[[headers]]
+  for = "/app/index.html"
+  [headers.values]
+    Cache-Control = "no-cache"

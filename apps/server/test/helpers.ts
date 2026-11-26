@@ -2,7 +2,7 @@ import { FakeClock } from '../src/core/clock.js';
 import type { TokenMarketSnapshot, TokenOnChainInfo, SocialSnapshot } from '../src/core/types.js';
 import { buildApp, type App } from '../src/app.js';
 import { StaticMarketProvider, NullSocialProvider, NullLlmProvider, NullDexProvider, NullBlockchainProvider } from '../src/providers/mocks.js';
-import type { TokenSecurityProvider } from '../src/providers/interfaces.js';
+import type { BlockchainProvider, TokenSecurityProvider } from '../src/providers/interfaces.js';
 
 /**
  * One fixed instant for the whole test suite.
@@ -112,6 +112,7 @@ export function makeTestApp(
     snapshots?: TokenMarketSnapshot[];
     onChain?: Array<[string, TokenOnChainInfo]>;
     now?: number;
+    blockchain?: BlockchainProvider;
   } = {},
 ): TestApp {
   const fakeClock = new FakeClock(options.now ?? TEST_NOW);
@@ -129,7 +130,7 @@ export function makeTestApp(
       social: new NullSocialProvider(),
       llm: new NullLlmProvider(),
       dex: new NullDexProvider(),
-      blockchain: new NullBlockchainProvider(),
+      blockchain: options.blockchain ?? new NullBlockchainProvider(),
     },
   });
 

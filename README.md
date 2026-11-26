@@ -16,6 +16,14 @@ cannot move value. That separation is the whole point of the architecture.
 
 ---
 
+## Documentation
+
+- [System design](docs/SYSTEM_DESIGN.md): architecture, pipeline, data model, security
+- [Architecture rules](docs/ARCHITECTURE.md)
+- [Deploying the console to Netlify](docs/DEPLOY_NETLIFY.md): the static UI on Netlify, the trading server stays yours
+
+---
+
 ## Quick start
 
 ```bash
@@ -152,7 +160,7 @@ it runs before every single trade.
 
 | # | Agent | What it does |
 |---|---|---|
-| 1 | Copy Trade | Tracks wallets, rates them on win rate, average return, drawdown and consistency, and flags timing that looks automated. Scans every 15 minutes. |
+| 1 | Copy Trade | Finds the top 5 profitable wallets every 24 hours, checks them every 2 minutes, and copies their new buys and exits through the normal security and risk gates. |
 | 2 | Hidden Gem | Small caps with growing holders and growing volume that the market has not repriced. Explains every pick. |
 | 3 | Hot Trade | Runs every 5 minutes. Volume spikes measured against the token's own baseline. Refuses to chase. |
 | 4 | Small Market Cap | The strictest. Will not trade a token whose holder distribution it cannot see. |
@@ -161,6 +169,25 @@ it runs before every single trade.
 
 The five-minute interval starts a *scan*, not a trade. Most cycles produce
 nothing, and that is the system working correctly.
+
+---
+
+## Copy trading
+
+Every 24 hours the bot samples who has recently traded the 30 most active
+tokens, reads the history of up to 100 of those wallets, and follows the 5 with
+the highest realized profit that also pass every quality check. A wallet must be
+active in the last 72 hours, have at least 5 completed trades, win at least half
+of them, have made at least $25 realized profit, score 65 or better, and not
+look like a bot. If fewer than 5 qualify, it follows fewer. If none qualify, it
+keeps the wallets it already had.
+
+Use **Settings → Copy trade → Find top wallets now** to refresh without waiting.
+Wallets you add by hand and wallets you pause are never replaced. A wallet that
+drops off the list is still watched until any position copied from it closes.
+
+A copied buy must be under 5 minutes old and the leader's trade must be at least
+$50. The position closes when its leader sells at least half of what it held.
 
 ---
 

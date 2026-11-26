@@ -70,7 +70,13 @@ export class NullBlockchainProvider implements BlockchainProvider {
   async getTokenBalance(): Promise<number> {
     return 0;
   }
+  async getLatestSignature(): Promise<string | null> {
+    return null;
+  }
   async getWalletTrades(): Promise<WalletTrade[]> {
+    return [];
+  }
+  async getRecentPoolTrades(): Promise<WalletTrade[]> {
     return [];
   }
   async confirmTransaction(): Promise<TransactionConfirmation> {

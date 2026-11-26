@@ -50,8 +50,12 @@ export interface BlockchainProvider extends Provider {
   getNativeBalance(address: string): Promise<number>;
   /** SPL balance in whole tokens. */
   getTokenBalance(owner: string, mint: string): Promise<number>;
-  /** Swaps by one wallet, newest first, since `sinceMs`. */
+  /** Newest transaction signature for a wallet. A cheap "anything new?" check. */
+  getLatestSignature(wallet: string): Promise<string | null>;
+  /** Swaps by one wallet, newest first, since `sinceMs`. Throws if the history cannot be read. */
   getWalletTrades(wallet: string, sinceMs: number, limit: number): Promise<WalletTrade[]>;
+  /** Recent swaps through a pool, each attributed to the wallet that made it. */
+  getRecentPoolTrades(poolAddress: string, limit: number): Promise<WalletTrade[]>;
   /**
    * Wait for a signature to reach a confirmed commitment.
    * Resolves false on timeout or on-chain failure. Never throws on a failed

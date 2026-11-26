@@ -41,6 +41,12 @@ export async function createServer(app: App): Promise<FastifyInstance> {
     // being reachable from an arbitrary web page.
     : [/^http:\/\/localhost:\d+$/, /^http:\/\/127\.0\.0\.1:\d+$/];
   await server.register(cors, { origin: origins });
+  if (env.CORS_ORIGINS && !env.API_TOKEN) {
+    app.logger.warn(
+      'CORS_ORIGINS opens the API to other sites but API_TOKEN is not set, so anyone who can ' +
+        'reach this server can control it. Set API_TOKEN before exposing it.',
+    );
+  }
 
   server.setErrorHandler((error, _request, reply) => {
     if (error instanceof AppError) {

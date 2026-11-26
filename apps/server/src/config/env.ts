@@ -50,6 +50,20 @@ const envSchema = z.object({
   OPENROUTER_MODEL: z.string().default('meta-llama/llama-3.3-70b-instruct:free'),
 
   CORS_ORIGINS: z.string().optional(),
+
+  /**
+   * Optional bearer token for the whole /api surface. Unset (the default,
+   * and the normal local setup) leaves the API open to localhost exactly as
+   * before. Set it whenever the API is reachable from anywhere else, such as
+   * a dashboard hosted on Netlify: that browser then has to present it.
+   */
+  API_TOKEN: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined))
+    .refine((v) => v === undefined || v.length >= 16, {
+      message: 'API_TOKEN must be at least 16 characters when set.',
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -80,6 +94,7 @@ export function hasWallet(env = getEnv()): boolean {
 export interface EnvReport {
   nodeEnv: string;
   walletConfigured: boolean;
+  apiTokenRequired: boolean;
   providers: Record<string, boolean>;
 }
 
@@ -87,6 +102,7 @@ export function describeEnv(env = getEnv()): EnvReport {
   return {
     nodeEnv: env.NODE_ENV,
     walletConfigured: hasWallet(env),
+    apiTokenRequired: Boolean(env.API_TOKEN),
     providers: {
       solanaRpc: Boolean(env.SOLANA_RPC_URL),
       helius: Boolean(env.HELIUS_API_KEY),

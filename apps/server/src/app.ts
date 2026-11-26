@@ -19,6 +19,8 @@ import { PaperExecutor } from './execution/paper-executor.js';
 import { LiveExecutor } from './execution/live-executor.js';
 import { ExecutionService } from './execution/execution-service.js';
 import { WalletService } from './wallet/wallet-service.js';
+import { SecretStore } from './wallet/key-store.js';
+import { WalletBalanceService } from './wallet/wallet-balance.js';
 import { SignalEngine } from './signals/signal-engine.js';
 import { PositionManager } from './positions/position-manager.js';
 import { Scheduler } from './scheduler/scheduler.js';
@@ -28,6 +30,7 @@ import { HiddenGemAgent } from './agents/hidden-gem.agent.js';
 import { SmallCapAgent } from './agents/small-cap.agent.js';
 import { CopyTradeAgent } from './agents/copy-trade/copy-trade.agent.js';
 import { SmartMoneyIndex } from './agents/copy-trade/smart-money-index.js';
+import { WalletDiscovery } from './agents/copy-trade/wallet-discovery.js';
 import type { Agent } from './agents/base-agent.js';
 
 /**
@@ -52,6 +55,7 @@ export interface App {
   portfolio: PortfolioManager;
   risk: RiskManager;
   wallet: WalletService;
+  walletBalance: WalletBalanceService;
   execution: ExecutionService;
   liveExecutor: LiveExecutor;
   signals: SignalEngine;
@@ -59,6 +63,7 @@ export interface App {
   scheduler: Scheduler;
   agents: Map<string, Agent>;
   copyTrade: CopyTradeAgent;
+  walletDiscovery: WalletDiscovery;
   smartMoney: SmartMoneyIndex;
   clock: Clock;
   shutdown(): Promise<void>;
@@ -78,7 +83,8 @@ export function buildApp(options: BuildAppOptions = {}): App {
   const clock = options.clock ?? systemClock;
   const logger = options.logger ?? createLogger();
 
-  const db = createDb(options.databaseUrl ?? env.DATABASE_URL);
+  const databaseUrl = options.databaseUrl ?? env.DATABASE_URL;
+  const db = createDb(databaseUrl);
   applyMigrations(db.sqlite);
 
   const log = new DecisionLog(db.db, logger);
@@ -100,7 +106,15 @@ export function buildApp(options: BuildAppOptions = {}): App {
 
   const risk = new RiskManager(db.db, config, portfolio, clock);
 
-  const wallet = new WalletService();
+  const secrets = new SecretStore(db.db, SecretStore.keyPathFor(databaseUrl));
+  const wallet = new WalletService(secrets);
+  // A key saved from the dashboard arms live mode without a restart, so the
+  // mode check has to ask the wallet rather than only the environment.
+  config.setWalletProbe(() => wallet.isAvailable());
+  const walletBalance = new WalletBalanceService(
+    wallet, providers.blockchain, providers.dex, config, clock,
+  );
+
   const paperExecutor = new PaperExecutor(config, repo);
   const liveExecutor = new LiveExecutor(db.db, config, providers.dex, providers.blockchain, wallet, log);
   const execution = new ExecutionService(db.db, config, portfolio, paperExecutor, liveExecutor, log, clock);
@@ -134,6 +148,8 @@ export function buildApp(options: BuildAppOptions = {}): App {
   const copyTrade = new CopyTradeAgent(
     agentDeps, db.db, providers.blockchain, market, repo, scoring, security, social, smartMoney,
   );
+
+  const walletDiscovery = new WalletDiscovery(db.db, config, market, providers.blockchain, log, clock);
 
   const agents = new Map<string, Agent>([
     ['hot_trade', hotTrade],
@@ -172,6 +188,18 @@ export function buildApp(options: BuildAppOptions = {}): App {
     },
   });
 
+  // Checked hourly but only runs when a run is owed, so a restart cannot skip
+  // or repeat the daily refresh and a failed run is retried within the hour.
+  scheduler.register({
+    name: 'wallet_discovery',
+    intervalMs: () => 60 * 60 * 1000,
+    enabled: () => walletDiscovery.isEnabled(),
+    runOnStart: true,
+    run: async () => {
+      if (walletDiscovery.isDue()) await walletDiscovery.run();
+    },
+  });
+
   // Marking to market is what enforces every stop and target, so it runs on
   // its own cadence rather than piggybacking on an agent.
   scheduler.register({
@@ -180,7 +208,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
     enabled: () => true,
     runOnStart: true,
     run: async () => {
-      const leaderExits = copyTrade.recentLeaderExits(clock.now() - 60 * 60 * 1000);
+      const leaderExits = copyTrade.recentLeaderExits();
       const result = await positionsManager.markAndManage(leaderExits);
       const state = portfolio.getState(result.marks);
       portfolio.snapshotDaily(state);
@@ -194,6 +222,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
     enabled: () => true,
     run: async () => {
       log.prune(30);
+      db.sqlite.prepare('DELETE FROM agent_runs WHERE started_at < ?').run(clock.now() - 30 * 24 * 60 * 60 * 1000);
       repo.prune(14 * 24 * 60 * 60 * 1000);
       const removed = repo.removeImplausible();
       if (removed > 0) {
@@ -227,7 +256,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
     message: `Platform started in ${config.effectiveMode().toUpperCase()} mode.`,
     payload: {
       configuredMode: config.get().mode,
-      walletConfigured: report.walletConfigured,
+      walletConfigured: wallet.isAvailable(),
       providers: report.providers,
     },
   });
@@ -237,6 +266,9 @@ export function buildApp(options: BuildAppOptions = {}): App {
       'Configuration asks for live trading but no wallet private key is configured. Running in paper mode.',
     );
   }
+  if (wallet.error()) {
+    logger.warn(wallet.error());
+  }
 
   if (options.startScheduler !== false) {
     scheduler.start();
@@ -244,8 +276,8 @@ export function buildApp(options: BuildAppOptions = {}): App {
 
   return {
     db, logger, log, activity: activityLog, config, providers, repo, market, lists, security, scoring,
-    portfolio, risk, wallet, execution, liveExecutor, signals, positionsManager,
-    scheduler, agents, copyTrade, smartMoney, clock,
+    portfolio, risk, wallet, walletBalance, execution, liveExecutor, signals, positionsManager,
+    scheduler, agents, copyTrade, walletDiscovery, smartMoney, clock,
     async shutdown() {
       await scheduler.stop();
       db.close();

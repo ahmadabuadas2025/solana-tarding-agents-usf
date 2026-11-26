@@ -1,11 +1,11 @@
 import {
   AGENT_LABELS, BUCKET_LABELS, allAgentsPatch, type AgentRow, type ConfigResponse, type Portfolio,
-  type PositionRow, type Status, type TradeSummary,
+  type PositionRow, type Status, type TradeSummary, type Wallet,
 } from '../api';
 import { Card, Empty, Money, Pct, Stat, ago, price, shorten, usd } from '../ui';
 
 export function Overview({
-  portfolio, positions, status, summary, config, agents, onMode, onPatch,
+  portfolio, positions, status, summary, config, agents, wallet, onMode, onPatch, onRefreshWallet,
 }: {
   portfolio: Portfolio | null;
   positions: PositionRow[];
@@ -13,8 +13,10 @@ export function Overview({
   summary: TradeSummary | null;
   config: ConfigResponse | null;
   agents: AgentRow[];
+  wallet: Wallet | null;
   onMode: (mode: 'paper' | 'live') => void;
   onPatch: (patch: unknown) => void;
+  onRefreshWallet: () => void;
 }) {
   if (!portfolio) return <Empty>Loading the portfolio…</Empty>;
 
@@ -25,6 +27,12 @@ export function Overview({
 
   return (
     <>
+      {portfolio.mode === 'live' && wallet?.configured && (
+        <div className="section">
+          <LiveWalletCard wallet={wallet} onRefresh={onRefreshWallet} />
+        </div>
+      )}
+
       <div className="section grid k4">
         <Stat
           label="Total portfolio"
@@ -57,36 +65,6 @@ export function Overview({
           <ModeCard data={config} status={status} onMode={onMode} />
         </div>
       )}
-
-      <div className="section">
-        <Card title="The four buckets">
-          {portfolio.buckets.map((bucket) => {
-            const pnl = bucket.realizedPnlUsd + bucket.unrealizedPnlUsd;
-            const used = bucket.allocatedUsd > 0 ? (bucket.investedUsd / bucket.allocatedUsd) * 100 : 0;
-            return (
-              <div className="bucket-row" key={bucket.bucket}>
-                <div className="bucket-name">
-                  <b>{BUCKET_LABELS[bucket.bucket]}</b>
-                  <span className="faint mono" style={{ fontSize: 11 }}>
-                    {bucket.allocationPct}% target · {bucket.openPositions} open
-                  </span>
-                </div>
-                <div style={{ width: 130 }}>
-                  <div className="bar">
-                    <i style={{ width: `${Math.min(100, used)}%`, background: 'var(--cyan)' }} />
-                  </div>
-                  <div className="faint mono" style={{ fontSize: 10.5, marginTop: 4 }}>
-                    {used.toFixed(0)}% deployed
-                  </div>
-                </div>
-                <div className="num" style={{ width: 100 }}>{usd(bucket.allocatedUsd)}</div>
-                <div className="num" style={{ width: 90 }}>{usd(bucket.spendableUsd)}</div>
-                <div className="num" style={{ width: 90 }}><Money value={pnl} /></div>
-              </div>
-            );
-          })}
-        </Card>
-      </div>
 
       <div className="section grid k2">
         <Card title="Open positions">
@@ -145,6 +123,36 @@ export function Overview({
         </Card>
       </div>
 
+      <div className="section">
+        <Card title="The four buckets">
+          {portfolio.buckets.map((bucket) => {
+            const pnl = bucket.realizedPnlUsd + bucket.unrealizedPnlUsd;
+            const used = bucket.allocatedUsd > 0 ? (bucket.investedUsd / bucket.allocatedUsd) * 100 : 0;
+            return (
+              <div className="bucket-row" key={bucket.bucket}>
+                <div className="bucket-name">
+                  <b>{BUCKET_LABELS[bucket.bucket]}</b>
+                  <span className="faint mono" style={{ fontSize: 11 }}>
+                    {bucket.allocationPct}% target · {bucket.openPositions} open
+                  </span>
+                </div>
+                <div style={{ width: 130 }}>
+                  <div className="bar">
+                    <i style={{ width: `${Math.min(100, used)}%`, background: 'var(--cyan)' }} />
+                  </div>
+                  <div className="faint mono" style={{ fontSize: 10.5, marginTop: 4 }}>
+                    {used.toFixed(0)}% deployed
+                  </div>
+                </div>
+                <div className="num" style={{ width: 100 }}>{usd(bucket.allocatedUsd)}</div>
+                <div className="num" style={{ width: 90 }}>{usd(bucket.spendableUsd)}</div>
+                <div className="num" style={{ width: 90 }}><Money value={pnl} /></div>
+              </div>
+            );
+          })}
+        </Card>
+      </div>
+
       {status && (
         <div className="section">
           <Card title="Data providers">
@@ -164,6 +172,74 @@ export function Overview({
         <AgentSwitch agents={agents} onPatch={onPatch} />
       </div>
     </>
+  );
+}
+
+/**
+ * What the chain says the wallet holds, right now. Live mode only — in paper
+ * mode the real balance is not what is being traded, so showing it next to
+ * simulated figures invites reading one as the other.
+ *
+ * Deliberately separate from the portfolio stats below it: those are the
+ * bot's own ledger of what it has bought and sold, while this is the account
+ * balance itself. The two should track each other; when they disagree, this
+ * is the one that is true.
+ */
+function LiveWalletCard({
+  wallet, onRefresh,
+}: { wallet: Wallet; onRefresh: () => void }) {
+  const balance = wallet.balance;
+  const unread = balance.solBalance == null;
+
+  return (
+    <Card
+      title="My wallet"
+      action={
+        <div className="row" style={{ gap: 8 }}>
+          <span className="tag bad">trading live</span>
+          <button
+            className="btn ghost"
+            style={{ padding: '4px 10px', fontSize: 11 }}
+            onClick={onRefresh}
+          >
+            Refresh
+          </button>
+        </div>
+      }
+    >
+      <div className="grid k4" style={{ gap: 12 }}>
+        <Stat
+          label="Wallet balance"
+          value={unread ? '—' : `${balance.solBalance!.toFixed(4)} SOL`}
+          sub={
+            balance.balanceUsd != null
+              ? usd(balance.balanceUsd)
+              : balance.error
+                ? 'could not be read'
+                : 'pricing SOL…'
+          }
+        />
+        <Stat
+          label="SOL price"
+          value={balance.solPriceUsd != null ? usd(balance.solPriceUsd) : '—'}
+          sub={balance.fetchedAt ? `read ${ago(balance.fetchedAt)}` : 'not read yet'}
+        />
+        <div style={{ gridColumn: 'span 2' }}>
+          <div className="stat-label">Address</div>
+          <div className="mono" style={{ fontSize: 12.5, wordBreak: 'break-all', marginTop: 4 }}>
+            {wallet.address}
+          </div>
+          <div className="faint" style={{ fontSize: 11, marginTop: 4 }}>
+            {wallet.source === 'env' ? 'Key loaded from .env' : 'Key saved in Settings'}
+          </div>
+        </div>
+      </div>
+      {balance.error && (
+        <div className="banner warn" style={{ marginTop: 12 }}>
+          The balance could not be read: {balance.error}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -225,9 +301,9 @@ function AgentSwitch({ agents, onPatch }: { agents: AgentRow[]; onPatch: (patch:
 /**
  * Paper and live.
  *
- * A wallet key is the only thing that arms live trading. Set the mode here (or
- * with the button in the top corner) and it takes effect immediately: no
- * environment edit, no restart.
+ * A wallet key is the only thing that arms live trading, and it is entered in
+ * Settings. Set the mode here (or with the button in the top corner) and it
+ * takes effect immediately: no environment edit, no restart.
  */
 function ModeCard({
   data, status, onMode,
@@ -255,7 +331,9 @@ function ModeCard({
           {wallet?.address ? (
             wallet.address
           ) : (
-            <span className="dim">Not configured. Add WALLET_PRIVATE_KEY to .env and restart once to enable live trading.</span>
+            <span className="dim">
+              Not configured. Paste your private key into Settings → Trading wallet to enable live trading.
+            </span>
           )}
         </div>
         {wallet?.error && <div className="down" style={{ fontSize: 12, marginTop: 5 }}>{wallet.error}</div>}
@@ -286,7 +364,7 @@ function ModeCard({
           // would make it true. A missing wallet is the one thing that
           // actually should block the click.
           disabled={configured === 'live' || !wallet?.address}
-          title={!wallet?.address ? 'Add a valid WALLET_PRIVATE_KEY to .env and restart once first.' : undefined}
+          title={!wallet?.address ? 'Save your wallet private key in Settings first.' : undefined}
           onClick={() => onMode('live')}
         >
           Switch to my live wallet

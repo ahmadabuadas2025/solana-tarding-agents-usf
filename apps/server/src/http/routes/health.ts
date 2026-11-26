@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import type { App } from '../../app.js';
-import { describeEnv } from '../../config/env.js';
 import { checkProviderHealth } from '../../providers/registry.js';
 import { APP_VERSION, STARTED_AT } from '../../core/version.js';
 
@@ -17,7 +16,6 @@ export async function registerHealthRoutes(server: FastifyInstance, app: App): P
    */
   server.get<{ Querystring: { probe?: string } }>('/status', async (request) => {
     const probe = request.query.probe === 'true';
-    const env = describeEnv();
     const providers = await checkProviderHealth(app.providers, probe);
     const preflight = app.liveExecutor.preflight();
 
@@ -27,12 +25,10 @@ export async function registerHealthRoutes(server: FastifyInstance, app: App): P
       liveReady: preflight.ok,
       liveBlockers: preflight.problems,
       killSwitch: app.config.get().risk.killSwitch,
-      wallet: {
-        configured: env.walletConfigured,
-        // The public address is public; the key never leaves WalletService.
-        address: app.wallet.publicKey(),
-        error: app.wallet.error(),
-      },
+      // Address and source only; the key never leaves WalletService. The last
+      // balance reading rides along so the dashboard's existing poll carries
+      // it without a second request.
+      wallet: { ...app.wallet.describe(), balance: app.walletBalance.peek() },
       providers,
       tokensTracked: app.repo.count(),
       scheduler: app.scheduler.status(),

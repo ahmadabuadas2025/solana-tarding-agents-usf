@@ -1,10 +1,15 @@
 import { useState } from 'react';
-import type { TokenRow } from '../api';
+import type { ListEntry, TokenRow } from '../api';
 import { Card, Empty, Pct, Score, price, shorten, usd } from '../ui';
 
 export function Scanner({
-  tokens, onList,
-}: { tokens: TokenRow[]; onList: (list: 'blacklist' | 'whitelist', address: string) => void }) {
+  tokens, lists, onList, onRemoveList,
+}: {
+  tokens: TokenRow[];
+  lists: { blacklist: ListEntry[]; whitelist: ListEntry[] } | null;
+  onList: (list: 'blacklist' | 'whitelist', address: string) => void;
+  onRemoveList: (list: 'blacklist' | 'whitelist', address: string) => void;
+}) {
   const [query, setQuery] = useState('');
   const [onlyScored, setOnlyScored] = useState(false);
 
@@ -20,6 +25,8 @@ export function Scanner({
   });
 
   return (
+    <>
+    <div className="section">
     <Card
       title={`Token scanner (${filtered.length})`}
       action={
@@ -115,6 +122,56 @@ export function Scanner({
             </tbody>
           </table>
         </div>
+      )}
+    </Card>
+    </div>
+
+      <div className="section grid k2">
+        <ListCard
+          title="Blacklist"
+          entries={lists?.blacklist ?? []}
+          empty="Nothing blocked. The security agent adds tokens here when it finds a critical flaw."
+          onRemove={(address) => onRemoveList('blacklist', address)}
+        />
+        <ListCard
+          title="Whitelist"
+          entries={lists?.whitelist ?? []}
+          empty="Nothing whitelisted. A whitelist can soften a rules rejection, never a critical one."
+          onRemove={(address) => onRemoveList('whitelist', address)}
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * One blacklist or whitelist. Lives beside the scanner because that is where
+ * tokens are blocked from in the first place — the Block button in the table
+ * above is what fills it.
+ */
+function ListCard({
+  title, entries, empty, onRemove,
+}: { title: string; entries: ListEntry[]; empty: string; onRemove: (a: string) => void }) {
+  return (
+    <Card title={`${title} (${entries.length})`}>
+      {entries.length === 0 ? (
+        <Empty>{empty}</Empty>
+      ) : (
+        entries.map((entry) => (
+          <div className="bucket-row" key={entry.tokenAddress}>
+            <div className="bucket-name">
+              <b>{entry.symbol || shorten(entry.tokenAddress, 6)}</b>
+              <span className="faint" style={{ fontSize: 11 }}>{entry.reason || entry.source}</span>
+            </div>
+            <button
+              className="btn ghost"
+              style={{ padding: '4px 10px', fontSize: 11 }}
+              onClick={() => onRemove(entry.tokenAddress)}
+            >
+              Remove
+            </button>
+          </div>
+        ))
       )}
     </Card>
   );

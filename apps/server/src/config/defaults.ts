@@ -1,4 +1,4 @@
-import type { ScoringWeights, TradingConfig } from './schema.js';
+import { DEFAULT_AUTO_DISCOVERY, type ScoringWeights, type TradingConfig } from './schema.js';
 
 /** The house weights from the brief. Every agent starts here and may deviate. */
 export const DEFAULT_WEIGHTS: ScoringWeights = {
@@ -31,6 +31,32 @@ function weights(overrides: Partial<ScoringWeights>): ScoringWeights {
 
 /** Wrapped SOL. The quote asset for pricing and for live swaps. */
 export const WSOL_MINT = 'So11111111111111111111111111111111111111112';
+
+/**
+ * Established Solana tokens the hot-trade agent watches every cycle.
+ *
+ * Every mint here was resolved against Jupiter's verified list rather than
+ * typed from memory, because a symbol lookup is not safe on Solana: searching
+ * "BONK" returns an unverified impostor with more liquidity than the real
+ * token, and searching "WIF" does not return dogwifhat at all. A wrong mint
+ * here would not error — it would quietly trade someone else's coin.
+ *
+ * WSOL is deliberately absent. It is the quote asset, so a buy would be a
+ * swap from SOL into SOL; `HotTradeAgent` filters it out defensively too.
+ */
+export const SOLANA_MAJORS: ReadonlyArray<{ mint: string; symbol: string }> = [
+  { mint: 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn', symbol: 'JitoSOL' },
+  { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', symbol: 'JUP' },
+  { mint: 'BNso1VUJnh4zcfpZa6986Ea66P6TCp59hvtNJ8b1X85', symbol: 'BNSOL' },
+  { mint: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R', symbol: 'RAY' },
+  { mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', symbol: 'BONK' },
+  { mint: 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', symbol: 'WIF' },
+  { mint: 'rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof', symbol: 'RENDER' },
+  { mint: '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr', symbol: 'POPCAT' },
+  { mint: 'orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE', symbol: 'ORCA' },
+];
+
+export const SOLANA_MAJOR_MINTS = SOLANA_MAJORS.map((t) => t.mint);
 
 export const DEFAULT_CONFIG: TradingConfig = {
   version: 1,
@@ -102,11 +128,10 @@ export const DEFAULT_CONFIG: TradingConfig = {
   agents: {
     copy_trade: {
       enabled: true,
-      // Fifteen minutes. Polling a wallet list harder than this burns the
-      // provider's free tier without finding much: a leader's entry is still
-      // worth copying minutes later, and maxTradeAgeSec is what actually
-      // decides whether a trade is too stale to follow.
-      intervalSec: 900,
+      // Must stay well under maxTradeAgeSec, or most trades are already too
+      // stale to copy when first seen. Each poll is a 1-credit signature check;
+      // the 100-credit history read only happens when a wallet has new activity.
+      intervalSec: 120,
       minScore: 65,
       minConfidence: 0.55,
       // A copy trade lives or dies on the leader's record, so the trader
@@ -115,8 +140,9 @@ export const DEFAULT_CONFIG: TradingConfig = {
       maxTradeUsd: 250,
       maxOpenPositions: 6,
       followedWallets: [],
+      autoDiscovery: DEFAULT_AUTO_DISCOVERY,
       minTraderScore: 65,
-      minTradeUsdToCopy: 250,
+      minTradeUsdToCopy: 50,
       maxTradeAgeSec: 300,
       copyRatio: 0.05,
       mirrorExits: true,
@@ -140,9 +166,21 @@ export const DEFAULT_CONFIG: TradingConfig = {
     },
     hot_trade: {
       enabled: true,
-      // Five minutes, as specified. The interval only starts a scan; it never
-      // implies a trade.
-      intervalSec: 300,
+      // Three minutes. The interval only starts a scan; it never implies a
+      // trade, so tightening it raises how often the watchlist is re-checked
+      // rather than how often anything is bought.
+      intervalSec: 180,
+      watchlist: SOLANA_MAJOR_MINTS,
+      watchlistScreen: {
+        enabled: true,
+        minLiquidityUsd: 20_000,
+        minVolume1hUsd: 3_000,
+        minVolumeSpikeMultiple: 1,
+        minPriceChange1hPct: 0.3,
+        maxPriceChange1hPct: 40,
+        maxChaseGainPct: 25,
+        minBuySellRatio: 1,
+      },
       minScore: 70,
       minConfidence: 0.6,
       weights: weights({ momentum: 0.2, volume: 0.18, liquidity: 0.15, holderGrowth: 0.02, marketCap: 0.02 }),
@@ -191,8 +229,14 @@ export const DEFAULT_CONFIG: TradingConfig = {
     whitelist: [],
   },
   discovery: {
-    maxTokensPerScan: 60,
-    searchTerms: ['SOL', 'USDC', 'BONK', 'WIF', 'JUP'],
+    maxTokensPerScan: 180,
+    // Each term is a separate provider search, so this widens the funnel
+    // rather than deepening one query. The majors are included by name so
+    // discovery surfaces their pairs alongside the watchlist's direct lookup.
+    searchTerms: [
+      'SOL', 'USDC', 'USDT', 'BONK', 'WIF', 'JUP', 'RAY', 'ORCA', 'RENDER',
+      'POPCAT', 'JitoSOL', 'BNSOL', 'PYTH', 'JTO', 'MEW', 'WEN',
+    ],
     minLiquidityUsd: 20_000,
   },
 };

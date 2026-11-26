@@ -118,14 +118,28 @@ they die of weak momentum.
 
 | Agent | Notable thresholds |
 |---|---|
-| `copy_trade` | `intervalSec` 900, `followedWallets`, `minTraderScore` 65, `copyRatio` 0.05, `mirrorExits` true |
+| `copy_trade` | `intervalSec` 120, `followedWallets`, `autoDiscovery`, `minTraderScore` 65, `minTradeUsdToCopy` 50, `maxTradeAgeSec` 300, `copyRatio` 0.05, `mirrorExits` true |
 | `hidden_gem` | market cap 100k to 10M, `minVolumeGrowthPct` 40, age 12h to 120d |
 | `hot_trade` | `intervalSec` 300, `minVolumeSpikeMultiple` 2.5, `maxChaseGainPct` 60 |
 | `small_market_cap` | market cap 50k to 2M, `maxWalletConcentrationPct` 40, own `minSecurityScore` 75 |
 | `social` | `minMentions24h` 25, `spikeMultiple` 3, `maxSpamRatio` 0.5 |
 
-`copy_trade.followedWallets` starts empty. Add the wallets you want to follow
-in the config; the agent rates each one before it copies anything.
+`copy_trade.followedWallets` is filled by `autoDiscovery`, and you can add your
+own. The agent rates each one before it copies anything. Keep `intervalSec` well
+below `maxTradeAgeSec`, or most trades are too old to copy when first seen.
+
+| `copy_trade.autoDiscovery` | Default | Meaning |
+|---|---|---|
+| `enabled` | true | Refresh the followed wallets on a schedule |
+| `intervalHours` | 24 | Time between refreshes |
+| `topN` | 5 | Most wallets to auto-follow |
+| `maxTokens` | 30 | Active tokens sampled for candidates, 100 Helius credits each |
+| `maxCandidates` | 100 | Wallet histories read, 100 Helius credits each |
+| `lookbackDays` | 14 | History used to judge a wallet |
+| `minClosedTrades` | 5 | Completed trades required |
+| `minWinRate` | 0.5 | Share of completed trades that must win |
+| `minRealizedPnlUsd` | 25 | Realized profit that must be exceeded |
+| `maxInactiveHours` | 72 | Longest allowed gap since the wallet's last trade |
 
 ## Discovery
 

@@ -14,7 +14,9 @@ export async function registerConfigRoutes(server: FastifyInstance, app: App): P
     config: app.config.get(),
     effectiveMode: app.config.effectiveMode(),
     liveRequestedButNotArmed: app.config.isLiveRequestedButNotArmed(),
-    env: describeEnv(),
+    // describeEnv only knows about WALLET_PRIVATE_KEY; the wallet itself also
+    // knows about a key saved from the dashboard.
+    env: { ...describeEnv(), walletConfigured: app.wallet.isAvailable() },
   }));
 
   server.patch<{ Body: Record<string, unknown> }>('/config', async (request, reply) => {

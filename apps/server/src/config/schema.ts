@@ -114,14 +114,49 @@ const baseAgentSchema = z.object({
   maxOpenPositions: z.number().int().min(0),
 });
 
+/** Defaulted so a config stored before this existed still validates. */
+export const DEFAULT_AUTO_DISCOVERY = {
+  enabled: true,
+  intervalHours: 24,
+  topN: 5,
+  maxTokens: 30,
+  maxCandidates: 100,
+  lookbackDays: 14,
+  minClosedTrades: 5,
+  minWinRate: 0.5,
+  minRealizedPnlUsd: 25,
+  maxInactiveHours: 72,
+};
+
 export const copyTradeAgentSchema = baseAgentSchema.extend({
   followedWallets: z.array(
     z.object({
       address: z.string().min(32),
       label: z.string().default(''),
       enabled: z.boolean().default(true),
+      /** 'auto' wallets are replaced by each discovery run; 'manual' ones never are. */
+      source: z.enum(['manual', 'auto']).default('manual'),
     }),
   ),
+  /** Finds the best recent traders on a schedule and follows them. */
+  autoDiscovery: z
+    .object({
+      enabled: z.boolean(),
+      intervalHours: z.number().min(1).max(168),
+      /** How many discovered wallets to follow at once. */
+      topN: z.number().int().min(1).max(20),
+      /** Most-traded tokens whose recent traders become candidates. */
+      maxTokens: z.number().int().min(1).max(50),
+      /** Wallets whose full history is read and scored. Each costs 100 Helius credits. */
+      maxCandidates: z.number().int().min(1).max(300),
+      lookbackDays: z.number().int().min(1).max(30),
+      minClosedTrades: z.number().int().min(1),
+      minWinRate: fraction,
+      minRealizedPnlUsd: nonNegative,
+      /** A wallet with no trade inside this window is not worth following. */
+      maxInactiveHours: z.number().positive(),
+    })
+    .default(DEFAULT_AUTO_DISCOVERY),
   minTraderScore: score,
   /** Ignore a copied trade smaller than this, it is noise. */
   minTradeUsdToCopy: nonNegative,
@@ -145,6 +180,51 @@ export const hiddenGemAgentSchema = baseAgentSchema.extend({
 });
 
 export const hotTradeAgentSchema = baseAgentSchema.extend({
+  /**
+   * Mints scanned every cycle regardless of what discovery turned up, so an
+   * established token is never missed just because it did not rank into that
+   * sweep. Defaulted rather than required: a config stored before this field
+   * existed must still validate, or ConfigService.load would fall all the way
+   * back to defaults and wipe the user's settings.
+   */
+  watchlist: z.array(z.string().min(32)).default([]),
+  /**
+   * A gentler screen for watchlist tokens only.
+   *
+   * The main thresholds are tuned against discovery, which is mostly unknown
+   * tokens where a volume spike and a sharp move are the evidence that
+   * something is happening at all. An established token with deep liquidity
+   * and a known mint needs different evidence: it will never spike 2.5x its
+   * own baseline, and holding it to that bar means the watchlist is scanned
+   * every cycle and refused every cycle.
+   *
+   * This does not weaken the security, scoring or risk gates — only the
+   * structural pre-filter, and only for mints the operator listed by hand.
+   */
+  watchlistScreen: z
+    .object({
+      enabled: z.boolean(),
+      minLiquidityUsd: nonNegative,
+      minVolume1hUsd: nonNegative,
+      minVolumeSpikeMultiple: positive,
+      minPriceChange1hPct: z.number(),
+      maxPriceChange1hPct: z.number(),
+      maxChaseGainPct: z.number(),
+      minBuySellRatio: positive,
+    })
+    .default({
+      enabled: true,
+      minLiquidityUsd: 20_000,
+      minVolume1hUsd: 3_000,
+      // 1.0 is "no spike required", which is the point for a blue chip.
+      minVolumeSpikeMultiple: 1,
+      // Still has to be going up: this agent buys momentum, and a major
+      // drifting down is not a setup just because it is a major.
+      minPriceChange1hPct: 0.3,
+      maxPriceChange1hPct: 40,
+      maxChaseGainPct: 25,
+      minBuySellRatio: 1,
+    }),
   minLiquidityUsd: nonNegative,
   minVolume1hUsd: nonNegative,
   /** A volume spike this far above the token's own baseline counts as unusual. */

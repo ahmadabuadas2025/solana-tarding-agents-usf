@@ -22,6 +22,12 @@ export type ConfigListener = (config: TradingConfig, previous: TradingConfig) =>
 export class ConfigService {
   private current: TradingConfig;
   private readonly listeners = new Set<ConfigListener>();
+  /**
+   * Whether a usable wallet exists. Defaults to the environment so the service
+   * is constructible on its own; `app.ts` replaces it with the WalletService's
+   * own view, which also covers a key saved from the dashboard.
+   */
+  private walletArmed: () => boolean = () => hasWallet(getEnv());
 
   private constructor(
     private readonly db: Db,
@@ -62,6 +68,11 @@ export class ConfigService {
     return this.current;
   }
 
+  /** Point the wallet check at the real WalletService. */
+  setWalletProbe(probe: () => boolean): void {
+    this.walletArmed = probe;
+  }
+
   /**
    * The mode the system will actually trade in.
    *
@@ -72,12 +83,12 @@ export class ConfigService {
    */
   effectiveMode(): 'paper' | 'live' {
     if (this.current.mode !== 'live') return 'paper';
-    return hasWallet(getEnv()) ? 'live' : 'paper';
+    return this.walletArmed() ? 'live' : 'paper';
   }
 
   /** True when the config asks for live but no wallet key is configured yet. */
   isLiveRequestedButNotArmed(): boolean {
-    return this.current.mode === 'live' && !hasWallet(getEnv());
+    return this.current.mode === 'live' && !this.walletArmed();
   }
 
   onChange(listener: ConfigListener): () => void {

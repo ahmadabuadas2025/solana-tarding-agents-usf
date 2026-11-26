@@ -1,7 +1,7 @@
 import { desc, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import type { App } from '../../app.js';
-import { agentRuns, signals } from '../../db/schema.js';
+import { agentRuns, signals, socialSignals, tokens, traderScores } from '../../db/schema.js';
 
 /**
  * The provider a given agent cannot function without, and why. Not every
@@ -81,6 +81,51 @@ export async function registerAgentRoutes(server: FastifyInstance, app: App): Pr
     });
   });
 
+  /**
+   * What the social agent last caught.
+   *
+   * The social agent emits no signals of its own — it writes these scores and
+   * the trading agents read them back through the scoring engine. Serving them
+   * is what makes that otherwise invisible influence legible.
+   */
+  server.get<{ Querystring: { limit?: string } }>('/social', async (request) => {
+    const limit = Math.min(Number(request.query.limit ?? 24), 100);
+    const rows = app.db.db
+      .select()
+      .from(socialSignals)
+      .orderBy(desc(socialSignals.fetchedAt))
+      .limit(limit)
+      .all();
+
+    // One row per token: an older snapshot of the same token is history, not
+    // a separate catch, and repeating it would overstate how much the agent
+    // actually found.
+    const seen = new Set<string>();
+    return rows
+      .filter((row) => {
+        if (seen.has(row.tokenAddress)) return false;
+        seen.add(row.tokenAddress);
+        return true;
+      })
+      .map((row) => {
+        const token = app.db.db
+          .select({ symbol: tokens.symbol })
+          .from(tokens)
+          .where(eq(tokens.address, row.tokenAddress))
+          .get();
+        return {
+          tokenAddress: row.tokenAddress,
+          symbol: row.symbol || token?.symbol || '',
+          mentionScore: row.mentionScore,
+          sentimentScore: row.sentimentScore,
+          trendScore: row.trendScore,
+          sourceQualityScore: row.sourceQualityScore,
+          spamScore: row.spamScore,
+          fetchedAt: row.fetchedAt,
+        };
+      });
+  });
+
   server.get<{ Params: { id: string } }>('/agents/:id/runs', async (request) => {
     return app.db.db
       .select()
@@ -89,6 +134,41 @@ export async function registerAgentRoutes(server: FastifyInstance, app: App): Pr
       .orderBy(desc(agentRuns.startedAt))
       .limit(50)
       .all();
+  });
+
+  /** The wallets being copied and how the last top-wallet refresh went. */
+  server.get('/copy-trade/wallets', async () => ({
+    discovery: app.walletDiscovery.status(),
+    settings: app.config.get().agents.copy_trade.autoDiscovery,
+    followed: app.config.get().agents.copy_trade.followedWallets.map((wallet) => ({
+      ...wallet,
+      score:
+        app.db.db
+          .select({ overall: traderScores.overall })
+          .from(traderScores)
+          .where(eq(traderScores.wallet, wallet.address))
+          .orderBy(desc(traderScores.scoredAt))
+          .limit(1)
+          .get()?.overall ?? null,
+    })),
+  }));
+
+  /** Refresh the top wallets now, instead of waiting for the daily run. */
+  server.post('/copy-trade/discover', async (_request, reply) => {
+    if (!app.providers.blockchain.isConfigured()) {
+      return reply.status(503).send({ error: 'NO_PROVIDER', message: 'HELIUS_API_KEY is not configured.' });
+    }
+    if (app.walletDiscovery.isRunning()) {
+      return reply.status(409).send({ error: 'JOB_BUSY', message: 'Wallet discovery is already running.' });
+    }
+    try {
+      return { ok: true, notes: await app.walletDiscovery.run() };
+    } catch (err) {
+      return reply.status(502).send({
+        error: 'DISCOVERY_FAILED',
+        message: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   /** Trigger a scan by hand. The scheduler's overlap lock still applies. */
