@@ -273,6 +273,13 @@ export interface Position {
 
 export type TradeSide = 'buy' | 'sell';
 
+/**
+ * Sells owed to copied positions because their leader sold. Keyed by
+ * position id; `fraction` is the share of the position's *current* quantity
+ * to sell (1 = close it).
+ */
+export type LeaderExitPlan = Map<number, { fraction: number; reason: string }>;
+
 export interface ExecutionRequest {
   signalId: string;
   agent: AgentId;

@@ -142,8 +142,9 @@ export abstract class BaseAgent implements Agent {
       score: params.score.overall,
       confidence: clamp(params.confidence, 0, 1),
       entryPriceUsd: price,
-      targetPriceUsd: price > 0 ? price * (1 + params.takeProfitPct / 100) : null,
-      stopLossUsd: price > 0 ? price * (1 - params.stopLossPct / 100) : null,
+      // 0 means the rule is off, not "exit at the entry price".
+      targetPriceUsd: price > 0 && params.takeProfitPct > 0 ? price * (1 + params.takeProfitPct / 100) : null,
+      stopLossUsd: price > 0 && params.stopLossPct > 0 ? price * (1 - params.stopLossPct / 100) : null,
       requestedSizeUsd: params.requestedSizeUsd,
       reason: params.reason,
       riskFlags: params.riskFlags ?? [],

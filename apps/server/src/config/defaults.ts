@@ -1,4 +1,4 @@
-import { DEFAULT_AUTO_DISCOVERY, type ScoringWeights, type TradingConfig } from './schema.js';
+import { DEFAULT_AUTO_DISCOVERY, DEFAULT_COPY_EXITS, DEFAULT_GEM_EXITS, type ScoringWeights, type TradingConfig } from './schema.js';
 
 /** The house weights from the brief. Every agent starts here and may deviate. */
 export const DEFAULT_WEIGHTS: ScoringWeights = {
@@ -146,6 +146,7 @@ export const DEFAULT_CONFIG: TradingConfig = {
       maxTradeAgeSec: 300,
       copyRatio: 0.05,
       mirrorExits: true,
+      exits: DEFAULT_COPY_EXITS,
     },
     hidden_gem: {
       enabled: true,
@@ -163,6 +164,7 @@ export const DEFAULT_CONFIG: TradingConfig = {
       maxTokenAgeDays: 120,
       minHolderCount: 300,
       minVolumeGrowthPct: 40,
+      exits: DEFAULT_GEM_EXITS,
     },
     hot_trade: {
       enabled: true,

@@ -22,9 +22,9 @@ const RISK_FIELDS: Array<[string, string, string]> = [
   ['maxDailyLossPct', 'Max daily loss (%)', 'Trading halts for the day past this.'],
   ['maxOpenPositions', 'Max open positions', ''],
   ['maxOpenPositionsPerBucket', 'Max open per bucket', ''],
-  ['stopLossPct', 'Stop loss (%)', ''],
-  ['takeProfitPct', 'Take profit (%)', ''],
-  ['trailingStopPct', 'Trailing stop (%)', 'Zero turns it off.'],
+  ['stopLossPct', 'Stop loss (%)', 'Not used by copy trades or hidden gems, which have their own exits below.'],
+  ['takeProfitPct', 'Take profit (%)', 'Not used by copy trades or hidden gems, which have their own exits below.'],
+  ['trailingStopPct', 'Trailing stop (%)', 'Zero turns it off. Not used by copy trades or hidden gems.'],
   ['maxSlippageBps', 'Max slippage (bps)', ''],
   ['minLiquidityUsd', 'Min liquidity (USD)', ''],
   ['maxTokenConcentrationPct', 'Max single token (%)', ''],
@@ -171,7 +171,98 @@ export function Settings({
         />
       </div>
 
+      <div className="section">
+        <CopyExitsCard
+          mirrorExits={data.config.agents.copy_trade.mirrorExits !== false}
+          exits={(data.config.agents.copy_trade.exits as CopyExits | undefined) ?? DEFAULT_EXITS}
+          onSave={(mirrorExits, exits) => onPatch({ agents: { copy_trade: { mirrorExits, exits } } })}
+        />
+      </div>
+
+      <div className="section">
+        <GemExitsCard
+          exits={(data.config.agents.hidden_gem.exits as GemExits | undefined) ?? DEFAULT_GEM_EXITS}
+          onSave={(exits) => onPatch({ agents: { hidden_gem: { exits } } })}
+        />
+      </div>
     </>
+  );
+}
+
+interface CopyExits {
+  mirrorPartialSells: boolean;
+  minLeaderSellPct: number;
+  stopLossPct: number;
+  takeProfitPct: number;
+  maxHoldHours: number;
+}
+
+const DEFAULT_EXITS: CopyExits = {
+  mirrorPartialSells: true, minLeaderSellPct: 10, stopLossPct: 25, takeProfitPct: 0, maxHoldHours: 48,
+};
+
+const EXIT_FIELDS: Array<[keyof Omit<CopyExits, 'mirrorPartialSells'>, string, string]> = [
+  ['minLeaderSellPct', 'Ignore leader trims under (%)', 'A sale smaller than this share of the leader\'s holding is treated as noise.'],
+  ['stopLossPct', 'Safety stop (%)', 'Sell everything this far below entry. 0 turns it off; the per-trade loss ceiling still applies.'],
+  ['takeProfitPct', 'Take profit (%)', '0 = off, so the leader decides when to take profit.'],
+  ['maxHoldHours', 'Max hold (hours)', 'Close anyway after this long if the leader never sells. 0 = off.'],
+];
+
+/**
+ * How copied positions exit. The leader's sells drive it; the rest is a
+ * safety net. Applies to positions already open as well as new ones.
+ */
+function CopyExitsCard({
+  mirrorExits, exits, onSave,
+}: {
+  mirrorExits: boolean;
+  exits: CopyExits;
+  onSave: (mirrorExits: boolean, exits: CopyExits) => void;
+}) {
+  const [mirror, setMirror] = useState(mirrorExits);
+  const [draft, setDraft] = useState<CopyExits>(exits);
+  useEffect(() => {
+    setMirror(mirrorExits);
+    setDraft(exits);
+  }, [mirrorExits, exits.mirrorPartialSells, exits.minLeaderSellPct, exits.stopLossPct, exits.takeProfitPct, exits.maxHoldHours]);
+
+  return (
+    <Card title="Copy trade exits">
+      <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
+        A copied position sells when the wallet it copied sells. With proportional selling on, if the
+        leader sells 30% of its tokens we sell 30% of ours. The global stop loss, take profit and
+        trailing stop do not apply here; these settings do, including to positions already open.
+      </p>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 18, marginBottom: 12 }}>
+        <label className="row" style={{ gap: 6 }}>
+          <input type="checkbox" checked={mirror} onChange={(e) => setMirror(e.target.checked)} />
+          <span>Sell when the leader sells</span>
+        </label>
+        <label className="row" style={{ gap: 6 }}>
+          <input
+            type="checkbox"
+            checked={draft.mirrorPartialSells}
+            disabled={!mirror}
+            onChange={(e) => setDraft({ ...draft, mirrorPartialSells: e.target.checked })}
+          />
+          <span title="Off: sell everything once the leader has sold half.">Sell the same share as the leader</span>
+        </label>
+      </div>
+      <div className="grid k4" style={{ gap: 12 }}>
+        {EXIT_FIELDS.map(([key, label, hint]) => (
+          <label className="field" key={key}>
+            <span title={hint}>{label}</span>
+            <input
+              type="number"
+              min={0}
+              value={draft[key]}
+              onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })}
+            />
+          </label>
+        ))}
+      </div>
+      <button className="btn primary" onClick={() => onSave(mirror, draft)}>Save copy trade exits</button>
+    </Card>
   );
 }
 
@@ -443,3 +534,104 @@ function WalletsCard({
   );
 }
 
+
+interface GemExits {
+  graceHours: number;
+  stopLossPct: number;
+  takeProfitSteps: Array<{ gainPct: number; sellPct: number }>;
+  breakEvenAfterFirstStep: boolean;
+  trailingStopPct: number;
+  trailingActivatePct: number;
+  staleAfterHours: number;
+  staleMinGainPct: number;
+}
+
+const DEFAULT_GEM_EXITS: GemExits = {
+  graceHours: 6,
+  stopLossPct: 20,
+  takeProfitSteps: [{ gainPct: 50, sellPct: 33 }, { gainPct: 100, sellPct: 33 }],
+  breakEvenAfterFirstStep: true,
+  trailingStopPct: 30,
+  trailingActivatePct: 40,
+  staleAfterHours: 72,
+  staleMinGainPct: 10,
+};
+
+const GEM_FIELDS: Array<[Exclude<keyof GemExits, 'takeProfitSteps' | 'breakEvenAfterFirstStep'>, string, string]> = [
+  ['graceHours', 'Grace period (hours)', 'No stop loss for this long after buying, only the per-trade loss ceiling.'],
+  ['stopLossPct', 'Stop loss after grace (%)', '0 turns it off.'],
+  ['trailingStopPct', 'Trailing stop (%)', 'How far the rest may fall from its high. 0 turns it off.'],
+  ['trailingActivatePct', 'Trail starts at gain (%)', 'The trailing stop only arms once the high is this far above entry.'],
+  ['staleAfterHours', 'Give up after (hours)', 'A gem that has not moved by then is sold to free the cash. 0 turns it off.'],
+  ['staleMinGainPct', 'Unless up at least (%)', ''],
+];
+
+/**
+ * How hidden gems exit. They need time to be found, so there is a grace
+ * period, profit comes off in steps and the remainder rides a trailing stop.
+ */
+function GemExitsCard({ exits, onSave }: { exits: GemExits; onSave: (exits: GemExits) => void }) {
+  const [draft, setDraft] = useState<GemExits>(exits);
+  const key = JSON.stringify(exits);
+  useEffect(() => setDraft(JSON.parse(key) as GemExits), [key]);
+
+  const steps = draft.takeProfitSteps;
+  const totalSell = steps.reduce((a, b) => a + b.sellPct, 0);
+  const setStep = (i: number, field: 'gainPct' | 'sellPct', value: number) =>
+    setDraft({ ...draft, takeProfitSteps: steps.map((st, j) => (j === i ? { ...st, [field]: value } : st)) });
+
+  return (
+    <Card
+      title="Hidden gem exits"
+      action={<span className={`tag ${totalSell <= 100 ? 'ok' : 'bad'}`}>{totalSell}% sold in steps</span>}
+    >
+      <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
+        A gem needs time. For the grace period after buying, dips are ignored (only the per-trade loss
+        ceiling in Risk limits applies). Profit is taken in steps of the original size, and what is left
+        rides a trailing stop. The global stop loss and take profit do not apply to hidden gems.
+      </p>
+      <div className="grid k4" style={{ gap: 12 }}>
+        {GEM_FIELDS.map(([k, label, hint]) => (
+          <label className="field" key={k}>
+            <span title={hint}>{label}</span>
+            <input
+              type="number"
+              value={draft[k]}
+              onChange={(e) => setDraft({ ...draft, [k]: Number(e.target.value) })}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="stat-label" style={{ margin: '6px 0 8px' }}>Take profit steps</div>
+      {steps.map((step, i) => (
+        <div className="row" key={i} style={{ marginBottom: 8, flexWrap: 'wrap' }}>
+          <span className="faint" style={{ fontSize: 12 }}>At</span>
+          <input type="number" min={1} value={step.gainPct} style={{ width: 90 }}
+            onChange={(e) => setStep(i, 'gainPct', Number(e.target.value))} />
+          <span className="faint" style={{ fontSize: 12 }}>% gain, sell</span>
+          <input type="number" min={0} max={100} value={step.sellPct} style={{ width: 90 }}
+            onChange={(e) => setStep(i, 'sellPct', Number(e.target.value))} />
+          <span className="faint" style={{ fontSize: 12 }}>% of the original position</span>
+          <button className="btn ghost" onClick={() =>
+            setDraft({ ...draft, takeProfitSteps: steps.filter((_, j) => j !== i) })}>Remove</button>
+        </div>
+      ))}
+      <div className="row" style={{ flexWrap: 'wrap', marginBottom: 12 }}>
+        {steps.length < 6 && (
+          <button className="btn ghost" onClick={() => setDraft({
+            ...draft,
+            takeProfitSteps: [...steps, { gainPct: (steps.at(-1)?.gainPct ?? 50) * 2, sellPct: 20 }],
+          })}>Add step</button>
+        )}
+        <label className="row" style={{ gap: 6 }}>
+          <input type="checkbox" checked={draft.breakEvenAfterFirstStep}
+            onChange={(e) => setDraft({ ...draft, breakEvenAfterFirstStep: e.target.checked })} />
+          <span>After the first step, close the rest if it falls back to the entry price</span>
+        </label>
+      </div>
+      <button className="btn primary" disabled={totalSell > 100} onClick={() => onSave(draft)}>
+        Save hidden gem exits
+      </button>
+    </Card>
+  );
+}

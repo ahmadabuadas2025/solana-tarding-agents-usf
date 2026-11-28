@@ -1,5 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { leaderSoldOut } from '../src/agents/copy-trade/copy-trade.agent.js';
+import { leaderSellFraction, leaderSoldOut } from '../src/agents/copy-trade/copy-trade.agent.js';
 import type { WalletTrade } from '../src/core/types.js';
 import { positions, signals, traderTrades, trades } from '../src/db/schema.js';
 import { HeliusProvider } from '../src/providers/blockchain/helius.js';
@@ -206,7 +207,7 @@ describe('copy trade monitoring', () => {
     }
   });
 
-  function openPosition(app: TestApp, leaderWallet: string): void {
+  function openPosition(app: TestApp, leaderWallet: string): number {
     const db = app.db.db;
     db.insert(signals).values({
       id: 'sig1', agent: 'copy_trade', bucket: 'copy_trading', tokenAddress: TOKEN, action: 'BUY',
@@ -219,6 +220,15 @@ describe('copy trade monitoring', () => {
       signalId: 'sig1', positionId: id, bucket: 'copy_trading', agent: 'copy_trade', mode: 'paper',
       tokenAddress: TOKEN, side: 'buy', quantity: 1, priceUsd: 1, grossUsd: 1,
     }).run();
+    return id;
+  }
+
+  function sized(trade: WalletTrade, amountTokens: number): WalletTrade {
+    return { ...trade, amountTokens };
+  }
+
+  function setQuantity(app: TestApp, id: number, quantity: number): void {
+    app.db.db.update(positions).set({ quantity }).where(eq(positions.id, id)).run();
   }
 
   function storeTrade(app: TestApp, trade: WalletTrade): void {
@@ -228,15 +238,15 @@ describe('copy trade monitoring', () => {
   it('mirrors an exit only when the position\'s own leader sells after entry', async () => {
     const app = setup(new FakeChain());
     try {
-      openPosition(app, leader);
+      const id = openPosition(app, leader);
       storeTrade(app, makeTrade(leader, 'buy', 1, TEST_NOW - HOUR, TOKEN));
       storeTrade(app, makeTrade(leader, 'sell', 1, TEST_NOW - HOUR / 2, TOKEN));
       storeTrade(app, makeTrade(leader, 'buy', 1, TEST_NOW - 60_000, TOKEN));
       storeTrade(app, makeTrade(wallet('Stranger'), 'sell', 1, TEST_NOW + 60_000, TOKEN));
-      expect(app.copyTrade.recentLeaderExits().has(TOKEN)).toBe(false);
+      expect(app.copyTrade.leaderExitPlan().has(id)).toBe(false);
 
       storeTrade(app, makeTrade(leader, 'sell', 1, TEST_NOW + 60_000, TOKEN));
-      expect(app.copyTrade.recentLeaderExits().has(TOKEN)).toBe(true);
+      expect(app.copyTrade.leaderExitPlan().get(id)?.fraction).toBe(1);
     } finally {
       await app.shutdown();
     }
@@ -249,14 +259,143 @@ describe('copy trade monitoring', () => {
     chain.latest.set(leader, sell.signature);
     const app = setup(chain);
     try {
-      openPosition(app, leader);
+      const id = openPosition(app, leader);
       storeTrade(app, makeTrade(leader, 'buy', 1, TEST_NOW - HOUR, TOKEN));
       const result = await app.agents.get('copy_trade')!.run();
       expect(result.notes?.exitOnlyWallets).toBe(1);
-      expect(app.copyTrade.recentLeaderExits().has(TOKEN)).toBe(true);
+      expect(app.copyTrade.leaderExitPlan().get(id)?.fraction).toBe(1);
     } finally {
       await app.shutdown();
     }
+  });
+
+  it('sells the same share the leader sold, and never sells it twice', async () => {
+    const app = setup(new FakeChain());
+    try {
+      const id = openPosition(app, leader);
+      storeTrade(app, makeTrade(leader, 'buy', 1, TEST_NOW - HOUR, TOKEN));
+      storeTrade(app, sized(makeTrade(leader, 'sell', 1, TEST_NOW + 60_000, TOKEN), 30));
+      expect(app.copyTrade.leaderExitPlan().get(id)?.fraction).toBeCloseTo(0.3);
+
+      // We sold 30%. Nothing more is owed until the leader sells again.
+      setQuantity(app, id, 0.7);
+      expect(app.copyTrade.leaderExitPlan().has(id)).toBe(false);
+
+      // The leader is now 50% out: we owe another 20% of the original, which
+      // is 0.2 / 0.7 of what we still hold.
+      storeTrade(app, sized(makeTrade(leader, 'sell', 1, TEST_NOW + 120_000, TOKEN), 20));
+      expect(app.copyTrade.leaderExitPlan().get(id)?.fraction).toBeCloseTo(0.2 / 0.7);
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('ignores a leader trim below the minimum', async () => {
+    const app = setup(new FakeChain());
+    try {
+      const id = openPosition(app, leader);
+      storeTrade(app, makeTrade(leader, 'buy', 1, TEST_NOW - HOUR, TOKEN));
+      storeTrade(app, sized(makeTrade(leader, 'sell', 1, TEST_NOW + 60_000, TOKEN), 5));
+      expect(app.copyTrade.leaderExitPlan().has(id)).toBe(false);
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('closes everything at half sold when partial mirroring is off', async () => {
+    const app = setup(new FakeChain());
+    try {
+      app.config.update({ agents: { copy_trade: { exits: { mirrorPartialSells: false } } } });
+      const id = openPosition(app, leader);
+      storeTrade(app, makeTrade(leader, 'buy', 1, TEST_NOW - HOUR, TOKEN));
+      storeTrade(app, sized(makeTrade(leader, 'sell', 1, TEST_NOW + 60_000, TOKEN), 30));
+      expect(app.copyTrade.leaderExitPlan().has(id)).toBe(false);
+      storeTrade(app, sized(makeTrade(leader, 'sell', 1, TEST_NOW + 120_000, TOKEN), 30));
+      expect(app.copyTrade.leaderExitPlan().get(id)?.fraction).toBe(1);
+    } finally {
+      await app.shutdown();
+    }
+  });
+});
+
+describe('copied position exits', () => {
+  const COPY_TOKEN = 'CopyTok111111111111111111111111111111111111';
+
+  async function openCopied(app: TestApp): Promise<void> {
+    await app.signals.process({
+      id: 'sig_copy', agent: 'copy_trade', bucket: 'copy_trading', chain: 'solana',
+      tokenAddress: COPY_TOKEN, tokenSymbol: 'COPY', action: 'BUY', score: 90,
+      confidence: 0.9, entryPriceUsd: 1, targetPriceUsd: null, stopLossUsd: 0.75,
+      requestedSizeUsd: 100, reason: 'test', riskFlags: [], metadata: {}, createdAt: TEST_NOW,
+    });
+  }
+
+  function makeApp(): TestApp {
+    const token = makeMarket({ address: COPY_TOKEN, priceUsd: 1 });
+    const app = makeTestApp({ snapshots: [token], onChain: [[COPY_TOKEN, makeOnChain({ address: COPY_TOKEN })]] });
+    app.repo.upsert(token);
+    return app;
+  }
+
+  it('ignores the global take profit and stop, which suit momentum trades', async () => {
+    const app = makeApp();
+    try {
+      app.config.update({ risk: { takeProfitPct: 3, stopLossPct: 6 } });
+      await openCopied(app);
+      const [position] = app.portfolio.openPositions();
+      expect(position).toBeDefined();
+      const none = new Map();
+      expect(app.positionsManager.exitFor(position!, position!.avgEntryPriceUsd * 1.2, 0, none)).toBeNull();
+      expect(app.positionsManager.exitFor(position!, position!.avgEntryPriceUsd * 0.9, 0, none)).toBeNull();
+      expect(app.positionsManager.exitFor(position!, position!.avgEntryPriceUsd * 0.7, 0, none)?.rule).toBe('stop_loss');
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('closes a copied position after the maximum holding time', async () => {
+    const app = makeApp();
+    try {
+      await openCopied(app);
+      const [position] = app.portfolio.openPositions();
+      const none = new Map();
+      expect(app.positionsManager.exitFor(position!, position!.avgEntryPriceUsd, 0, none)).toBeNull();
+      app.fakeClock.advance(49 * HOUR);
+      expect(app.positionsManager.exitFor(position!, position!.avgEntryPriceUsd, 0, none)?.rule).toBe('max_hold');
+    } finally {
+      await app.shutdown();
+    }
+  });
+
+  it('sells part of a copied position when the leader sells part', async () => {
+    const app = makeApp();
+    try {
+      await openCopied(app);
+      const [position] = app.portfolio.openPositions();
+      const before = position!.quantity;
+      const plan = new Map([[position!.id, { fraction: 0.4, reason: 'leader sold 40%' }]]);
+      await app.positionsManager.markAndManage(plan);
+      const [after] = app.portfolio.openPositions();
+      expect(after?.quantity).toBeCloseTo(before * 0.6);
+    } finally {
+      await app.shutdown();
+    }
+  });
+});
+
+describe('leaderSellFraction', () => {
+  const buy = { side: 'buy', amountTokens: 100, timestamp: 100 };
+  it('measures sells against what the leader held at entry plus later buys', () => {
+    expect(leaderSellFraction([buy, { side: 'sell', amountTokens: 25, timestamp: 300 }], 200)).toBeCloseTo(0.25);
+    expect(
+      leaderSellFraction(
+        [buy, { side: 'buy', amountTokens: 100, timestamp: 250 }, { side: 'sell', amountTokens: 50, timestamp: 300 }],
+        200,
+      ),
+    ).toBeCloseTo(0.25);
+  });
+  it('treats a sell with no visible buy as a full exit', () => {
+    expect(leaderSellFraction([{ side: 'sell', amountTokens: 5, timestamp: 300 }], 200)).toBe(1);
   });
 });
 

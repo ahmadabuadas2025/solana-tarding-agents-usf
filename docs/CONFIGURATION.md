@@ -154,3 +154,35 @@ below `maxTradeAgeSec`, or most trades are too old to copy when first seen.
 `lists.blacklist` and `lists.whitelist` are seeded into the database at
 startup. The security agent can add to the blacklist itself when it catches a
 critical flaw, and those additions survive a restart.
+
+## Exit plans per agent
+
+The global `risk.stopLossPct`, `risk.takeProfitPct` and `risk.trailingStopPct`
+suit fast momentum trades (Hot Trade, Small Market Cap). Copy trades and
+hidden gems have their own exit plans, which apply to positions that are
+already open as well as new ones. `risk.maxLossPerTradePct` still applies to
+every position. Both plans can be edited under Settings in the console.
+
+### `agents.copy_trade.exits`
+
+The leader decides when to sell. When `mirrorExits` is on, we sell the same
+share of our position that the followed wallet has sold since we copied it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `mirrorPartialSells` | `true` | Sell the same share the leader sold. When off, sell everything once the leader has sold half |
+| `minLeaderSellPct` | `10` | Ignore a leader trim smaller than this share of its holding |
+| `stopLossPct` | `25` | Safety stop below entry. `0` = off |
+| `takeProfitPct` | `0` | `0` = off, so the leader decides when to take profit |
+| `maxHoldHours` | `48` | Close after this long if the leader never sells. `0` = off |
+
+### `agents.hidden_gem.exits`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `graceHours` | `6` | No fixed stop for this long after buying. Only the per-trade loss ceiling applies |
+| `stopLossPct` | `20` | Stop below entry once the grace period is over |
+| `takeProfitSteps` | `+50% → sell 33%`, `+100% → sell 33%` | Partial sells, as shares of the original size. Each step fires once |
+| `breakEvenAfterFirstStep` | `true` | Once profit has been taken, close the rest if the price falls back to entry |
+| `trailingStopPct` / `trailingActivatePct` | `30` / `40` | Trail the rest 30% below its high, once the high is at least +40% |
+| `staleAfterHours` / `staleMinGainPct` | `72` / `10` | Sell a gem that hasn't gained 10% after 72h, to free the cash |

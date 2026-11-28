@@ -115,6 +115,53 @@ const baseAgentSchema = z.object({
 });
 
 /** Defaulted so a config stored before this existed still validates. */
+/**
+ * How a copied position leaves. The leader decides: we sell when, and as much
+ * as, the followed wallet sells. The price rules are only a safety net, so
+ * they are wide by default and live here rather than in the global risk
+ * block, whose tight stop and target suit momentum trades, not copy trades.
+ * A value of 0 turns that rule off.
+ */
+export const DEFAULT_COPY_EXITS = {
+  /** Sell the same share the leader sold. Off sells everything once the leader has sold half. */
+  mirrorPartialSells: true,
+  /** Ignore leader trims smaller than this share of their holding, as noise. */
+  minLeaderSellPct: 10,
+  /** Emergency stop below entry. 0 = off (the global per-trade loss ceiling still applies). */
+  stopLossPct: 25,
+  /** Take profit above entry. 0 = off, so the leader's exit decides. */
+  takeProfitPct: 0,
+  /** Close anyway after this long, in case the leader never sells. 0 = off. */
+  maxHoldHours: 48,
+};
+
+/**
+ * How a hidden gem leaves. A gem needs time to be found, so the first hours
+ * ignore price noise, profit is taken in steps rather than all at the first
+ * pop, and what is left rides a trailing stop. A gem that has done nothing
+ * after a few days is freed up for the next one. 0 turns a rule off.
+ */
+export const DEFAULT_GEM_EXITS = {
+  /** No fixed stop for this long after entry; only the global per-trade loss ceiling applies. */
+  graceHours: 6,
+  /** Stop below entry once the grace period is over. */
+  stopLossPct: 20,
+  /** Sell part of the position at each gain. Sell shares are of the original size. */
+  takeProfitSteps: [
+    { gainPct: 50, sellPct: 33 },
+    { gainPct: 100, sellPct: 33 },
+  ],
+  /** After the first profit step, never let the rest fall back below entry. */
+  breakEvenAfterFirstStep: true,
+  /** Trail the rest this far below its high... */
+  trailingStopPct: 30,
+  /** ...once the high is at least this far above entry. */
+  trailingActivatePct: 40,
+  /** After this long, a gem that has not gained `staleMinGainPct` is sold. */
+  staleAfterHours: 72,
+  staleMinGainPct: 10,
+};
+
 export const DEFAULT_AUTO_DISCOVERY = {
   enabled: true,
   intervalHours: 24,
@@ -164,8 +211,17 @@ export const copyTradeAgentSchema = baseAgentSchema.extend({
   maxTradeAgeSec: z.number().int().min(10),
   /** Copy at most this fraction of the leader's own position size. */
   copyRatio: z.number().min(0).max(10),
-  /** Close a copied position when the leader sells out of it. */
+  /** Sell a copied position when the leader sells. */
   mirrorExits: z.boolean(),
+  exits: z
+    .object({
+      mirrorPartialSells: z.boolean(),
+      minLeaderSellPct: pct,
+      stopLossPct: pct,
+      takeProfitPct: z.number().min(0).max(10_000),
+      maxHoldHours: z.number().min(0).max(24 * 90),
+    })
+    .default(DEFAULT_COPY_EXITS),
 });
 
 export const hiddenGemAgentSchema = baseAgentSchema.extend({
@@ -177,6 +233,23 @@ export const hiddenGemAgentSchema = baseAgentSchema.extend({
   maxTokenAgeDays: positive,
   minHolderCount: z.number().int().min(0),
   minVolumeGrowthPct: z.number(),
+  exits: z
+    .object({
+      graceHours: z.number().min(0).max(24 * 30),
+      stopLossPct: pct,
+      takeProfitSteps: z
+        .array(z.object({ gainPct: z.number().positive().max(100_000), sellPct: pct }))
+        .max(6)
+        .refine((steps) => steps.reduce((a, b) => a + b.sellPct, 0) <= 100, {
+          message: 'Take profit steps cannot sell more than 100% in total.',
+        }),
+      breakEvenAfterFirstStep: z.boolean(),
+      trailingStopPct: pct,
+      trailingActivatePct: z.number().min(0).max(100_000),
+      staleAfterHours: z.number().min(0).max(24 * 90),
+      staleMinGainPct: z.number().min(-100).max(100_000),
+    })
+    .default(DEFAULT_GEM_EXITS),
 });
 
 export const hotTradeAgentSchema = baseAgentSchema.extend({

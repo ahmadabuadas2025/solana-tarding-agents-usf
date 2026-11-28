@@ -175,6 +175,11 @@ export function buildApp(options: BuildAppOptions = {}): App {
         for (const signal of result.signals) {
           await signals.process(signal);
         }
+        // A leader sell just seen should be mirrored now, not on the next
+        // mark-to-market tick. The position manager serialises the two.
+        if (name === 'copy_trade' && copyTrade.leaderExitPlan().size > 0) {
+          await positionsManager.markAndManage(() => copyTrade.leaderExitPlan());
+        }
       },
     });
   }
@@ -208,8 +213,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
     enabled: () => true,
     runOnStart: true,
     run: async () => {
-      const leaderExits = copyTrade.recentLeaderExits();
-      const result = await positionsManager.markAndManage(leaderExits);
+      const result = await positionsManager.markAndManage(() => copyTrade.leaderExitPlan());
       const state = portfolio.getState(result.marks);
       portfolio.snapshotDaily(state);
     },

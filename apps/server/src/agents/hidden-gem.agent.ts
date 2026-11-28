@@ -112,7 +112,6 @@ export class HiddenGemAgent extends BaseAgent {
         continue;
       }
 
-      const risk = this.deps.config.get().risk;
       const explanation = this.explain(token, score, security.score);
 
       // The explanation is logged whether or not the trade later survives risk,
@@ -134,8 +133,10 @@ export class HiddenGemAgent extends BaseAgent {
           requestedSizeUsd: cfg.maxTradeUsd,
           reason: explanation,
           riskFlags: security.flags.filter((f) => f.severity !== 'info'),
-          stopLossPct: risk.stopLossPct,
-          takeProfitPct: risk.takeProfitPct,
+          // Recorded for reference only: the position manager applies the
+          // live hidden-gem exit plan (grace period, profit steps, trail).
+          stopLossPct: cfg.exits.stopLossPct,
+          takeProfitPct: 0,
           metadata: { securityScore: security.score, holderCount: onChain?.holderCount ?? null },
         }),
       );

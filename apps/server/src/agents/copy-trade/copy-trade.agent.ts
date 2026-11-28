@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import type { AgentId, TraderScore, WalletTrade } from '../../core/types.js';
+import type { AgentId, LeaderExitPlan, TraderScore, WalletTrade } from '../../core/types.js';
 import type { Db } from '../../db/client.js';
 import {
   positions,
@@ -237,8 +237,10 @@ export class CopyTradeAgent extends BaseAgent {
             `${token.symbol || shorten(token.address)}. ${traderScore.reason} Token scored ${score.overall.toFixed(0)}/100 ` +
             `with security ${security.score.toFixed(0)}/100.`,
           riskFlags: [...traderScore.flags, ...security.flags.filter((f) => f.severity !== 'info')],
-          stopLossPct: risk.stopLossPct,
-          takeProfitPct: risk.takeProfitPct,
+          // Copied positions exit on the leader's sells; these are only the
+          // wide safety net. The global risk stop and target do not apply.
+          stopLossPct: cfg.exits.stopLossPct,
+          takeProfitPct: cfg.exits.takeProfitPct,
           metadata: {
             leaderWallet: trade.wallet,
             leaderTradeUsd: trade.amountUsd,
@@ -265,23 +267,27 @@ export class CopyTradeAgent extends BaseAgent {
   }
 
   /**
-   * Tokens of open copied positions whose leader has since sold out. The
-   * position manager closes these when `mirrorExits` is on.
+   * What each open copied position owes the market because its leader sold.
+   *
+   * Stateless and idempotent: it compares the share the leader has sold since
+   * our entry with the share we have already sold, and asks only for the
+   * difference. Running it twice, or after a restart, never sells twice.
    *
    * Scoped to the position's own leader and to sells after it was opened:
    * otherwise any tracked wallet selling a token, or the leader's sale from
    * before a re-entry, would close a position that had nothing to do with it.
    */
-  recentLeaderExits(): Set<string> {
+  leaderExitPlan(): LeaderExitPlan {
     const cfg = this.deps.config.get().agents.copy_trade;
-    const exits = new Set<string>();
-    if (!cfg.mirrorExits) return exits;
+    const plan: LeaderExitPlan = new Map();
+    if (!cfg.mirrorExits) return plan;
     const open = this.db
       .select()
       .from(positions)
       .where(and(eq(positions.agent, this.id), eq(positions.status, 'open')))
       .all();
     for (const position of open) {
+      if (position.quantity <= 0) continue;
       const recorded = this.leadersOf([position.id]);
       // Positions from before leaders were recorded fall back to the current list.
       const leaders = recorded.length > 0 ? recorded : cfg.followedWallets.map((w) => w.address);
@@ -291,12 +297,47 @@ export class CopyTradeAgent extends BaseAgent {
         .from(traderTrades)
         .where(and(eq(traderTrades.tokenAddress, position.tokenAddress), inArray(traderTrades.wallet, leaders)))
         .all();
-      const anyExited = leaders.some((leader) =>
-        leaderSoldOut(rows.filter((r) => r.wallet === leader), position.openedAt),
+      const leaderSold = Math.max(
+        ...leaders.map((leader) => leaderSellFraction(rows.filter((r) => r.wallet === leader), position.openedAt)),
       );
-      if (anyExited) exits.add(position.tokenAddress);
+      if (leaderSold <= 0) continue;
+
+      const symbol = position.tokenSymbol || shorten(position.tokenAddress);
+      const leaderPct = Math.round(leaderSold * 100);
+
+      if (!cfg.exits.mirrorPartialSells || leaderSold >= FULL_EXIT) {
+        if (leaderSold >= (cfg.exits.mirrorPartialSells ? FULL_EXIT : 0.5)) {
+          plan.set(position.id, {
+            fraction: 1,
+            reason: `The followed wallet sold ${leaderPct}% of its ${symbol}, so the copied position was closed too.`,
+          });
+        }
+        continue;
+      }
+
+      const bought = this.boughtQuantity(position.id);
+      const weSold = bought > 0 ? Math.max(0, 1 - position.quantity / bought) : 0;
+      const owed = leaderSold - weSold;
+      if (owed * 100 < cfg.exits.minLeaderSellPct) continue;
+      const fraction = Math.min(1, bought > 0 ? (owed * bought) / position.quantity : 1);
+      plan.set(position.id, {
+        fraction,
+        reason:
+          `The followed wallet has sold ${leaderPct}% of its ${symbol} since we copied it, ` +
+          `so the copied position was cut by the same share.`,
+      });
     }
-    return exits;
+    return plan;
+  }
+
+  /** Total quantity ever bought into a position, the base a partial exit is measured against. */
+  private boughtQuantity(positionId: number): number {
+    return this.db
+      .select({ quantity: tradesTable.quantity })
+      .from(tradesTable)
+      .where(and(eq(tradesTable.positionId, positionId), eq(tradesTable.side, 'buy')))
+      .all()
+      .reduce((sum, r) => sum + r.quantity, 0);
   }
 
   private openPositionLeaders(): string[] {
@@ -436,23 +477,44 @@ export class CopyTradeAgent extends BaseAgent {
   }
 }
 
+/** At or above this share sold, the leader is treated as fully out. */
+const FULL_EXIT = 0.95;
+
 /**
- * True when the leader has sold at least half of what it held after our entry.
- * A small trim is not an exit, and copying it would dump the whole position.
+ * The share of its position the leader has sold since `openedAt`, 0..1.
+ *
+ * The base is what the leader held at our entry plus anything it bought
+ * after, so adding to a position and then trimming reads as a trim. A sell
+ * with no visible buy behind it (history older than we can see) counts as a
+ * full exit, since there is nothing to measure it against.
  */
+export function leaderSellFraction(
+  rows: Array<{ side: string; amountTokens: number; timestamp: number }>,
+  openedAt: number,
+): number {
+  let heldAtEntry = 0;
+  let boughtAfter = 0;
+  let soldAfter = 0;
+  for (const row of rows) {
+    if (row.timestamp >= openedAt) {
+      if (row.side === 'buy') boughtAfter += row.amountTokens;
+      else soldAfter += row.amountTokens;
+    } else {
+      heldAtEntry += row.side === 'buy' ? row.amountTokens : -row.amountTokens;
+    }
+  }
+  if (soldAfter <= 0) return 0;
+  const exposure = Math.max(0, heldAtEntry) + boughtAfter;
+  if (exposure <= 0) return 1;
+  return Math.min(1, soldAfter / exposure);
+}
+
+/** True when the leader has sold at least half of what it held after our entry. */
 export function leaderSoldOut(
   rows: Array<{ side: string; amountTokens: number; timestamp: number }>,
   openedAt: number,
 ): boolean {
-  let held = 0;
-  let soldSinceEntry = 0;
-  for (const row of rows) {
-    if (row.side === 'buy') held += row.amountTokens;
-    else if (row.timestamp >= openedAt) soldSinceEntry += row.amountTokens;
-    else held -= row.amountTokens;
-  }
-  if (soldSinceEntry <= 0) return false;
-  return held <= 0 || soldSinceEntry / held >= 0.5;
+  return leaderSellFraction(rows, openedAt) >= 0.5;
 }
 
 function shorten(address: string): string {
