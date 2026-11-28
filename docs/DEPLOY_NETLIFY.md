@@ -1,57 +1,43 @@
-# Deploying: console on Netlify, server on a container host
+# The hosted app on Netlify
 
-USF has two parts, and they run in different places:
+https://solana-tarding-bot.netlify.app/app/ is the full app: the console
+and the trading engine. There is no server to run or connect to. The engine
+(agents, scheduler, risk, paper and live execution) runs inside the browser
+tab, from the same server code that `npm run dev` runs locally.
 
-| Part | What it is | Where it runs |
-|---|---|---|
-| Console | Landing page, system map, trading console (static files) | Netlify |
-| Server | Agents, database, wallet signing, API keys | A container host with a disk: Railway, Fly.io, Render (paid, with a disk) or a VPS |
+## Using it
 
-Netlify only serves static files. It can't run the agents, because they need
-to keep running all the time, keep a database and sign transactions. So the
-console on Netlify shows nothing until it's connected to a running server.
+1. Open the site. The first visit opens **Setup & API keys**.
+2. Type the keys in, or click **Upload .env** and pick your `.env` file. Check the values, then click **Save keys**.
+   - The file is read in the browser. Only these keys are used: Helius, Solana RPC URL, RPC API key, LunarCrush, OpenRouter, OpenRouter model, and the wallet private key.
+   - `PORT`, `NODE_ENV`, `DATABASE_URL` and similar settings are skipped, because the hosted app doesn't use them.
+3. The agents start on their normal schedule. The bot runs in paper mode with $10,000 of simulated cash until you click **Go live**, and that needs a wallet key.
 
-Your local setup doesn't change. `npm run dev` still serves everything on
-http://127.0.0.1:8787 from your `.env`, with no token and nothing else to set.
+## Things to know
 
-## 1. Netlify (the console)
+- **Keep the tab open.** The agents only run while the page is open. If you close it, they pause. When you open it again, they continue from where they stopped. Browsers slow down timers in background tabs, so a scan can run a little late while the tab is hidden.
+- **Everything stays in this browser.** Keys, trades, positions and settings are saved in this browser's storage (IndexedDB). They aren't shared with other devices or other browsers. Clearing the site data in your browser wipes them.
+- **Keys only go to their own services.** Each key is sent only to its provider (Helius, OpenRouter and so on), straight from the browser. Netlify never receives them.
+- **Wallet key.** For live trading, the private key is stored in this browser. Use a dedicated trading wallet with only the funds you intend to trade.
+- **News feeds.** The crypto news feeds don't allow requests from other websites, so Netlify fetches them for the page (see the `/feeds/*` rules in `netlify.toml`).
 
-Already set up through `netlify.toml`:
+## How it's built
 
-- Build command: `npm -w @usf/dashboard run build && node scripts/build-netlify.mjs`
-- Publish directory: `netlify-dist`
+- **Two modes, chosen automatically.** `apps/dashboard/src/engine/` holds the in-browser engine. The console uses it whenever it isn't served by the local server. Add `?engine=browser` to the address to force it, for example when testing.
+- **Server code reused.** The engine bundles the server's own code. At build time, `vite.config.ts` swaps the few Node-only files for browser versions:
+  - SQLite → sql.js (WebAssembly), saved to IndexedDB
+  - the file-based secret store → a table in that database
+  - pino → the browser console and the Activity feed
+- **Same routes, no HTTP.** The server's route files answer the console's requests inside the page, through a small router.
+- **Netlify settings.** The build comes from `netlify.toml`: the build command is `npm -w @usf/dashboard run build && node scripts/build-netlify.mjs`, and the publish directory is `netlify-dist`. Don't set any keys in Netlify.
 
-Don't add any keys to Netlify. The site doesn't need them.
+## Running it on a server instead (optional)
 
-## 2. The server (Docker)
+To keep the agents running 24/7 without a browser open, use the `Dockerfile`:
 
-The repo has a `Dockerfile`. On Railway, for example:
+1. Deploy it to Railway, Fly.io or a VPS.
+2. Mount a volume at `/data`.
+3. Set `API_TOKEN` and `CORS_ORIGINS`.
+4. Enter the keys in that server's console.
 
-1. **New Project → Deploy from GitHub repo**, then pick this repo. Railway finds the `Dockerfile`.
-2. **Add a volume** mounted at `/data`. The database and the encryption key for saved secrets live there. Without a volume, every redeploy starts empty.
-3. **Variables** (only these two are needed on the host):
-   ```
-   API_TOKEN=<a long random string, 16+ characters>
-   CORS_ORIGINS=https://solana-tarding-bot.netlify.app
-   ```
-   To generate a token: `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`
-4. **Networking → Generate domain.** That gives you the server's address, for example `https://usf-server.up.railway.app`.
-
-The container listens on `0.0.0.0`, and it won't start without `API_TOKEN`.
-Without the token, anyone could change the keys or switch to live trading.
-
-Other hosts work the same way: build the `Dockerfile`, mount a volume at
-`/data`, set the two variables and expose port 8787.
-
-## 3. Connect and add your keys from the browser
-
-1. Open https://solana-tarding-bot.netlify.app/app/. It opens on **Setup & API keys**.
-2. Under **Server connection**, enter the server address and the `API_TOKEN`, then click **Connect**. Both are kept in this browser only.
-3. Under **API keys**, type the keys in, or click **Upload .env** to load your `.env` file. Check the values, then click **Save keys**.
-   - The file is read in the browser. Only these keys are sent to your server: Helius, Solana RPC URL, RPC API key, LunarCrush, OpenRouter, OpenRouter model, and the wallet private key.
-   - The server stores them encrypted and never sends them back. The page only shows whether each key is set and where it came from.
-   - `PORT`, `DATABASE_URL`, `CORS_ORIGINS`, `API_TOKEN` and similar settings are ignored when they come from a browser. Set those on the host.
-4. The agents use the new keys from their next run, with no restart needed. The bot runs in paper mode until you click **Go live**, and that needs a wallet key.
-
-A key saved in the console overrides the same key in the server's own `.env`.
-Click **clear** next to it to go back to the `.env` value.
+Your local `npm run dev` doesn't change in either case.

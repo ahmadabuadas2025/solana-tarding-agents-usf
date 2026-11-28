@@ -13,7 +13,7 @@ import { DecisionLog } from './panels/DecisionLog';
 import { Settings } from './panels/Settings';
 import { Activity } from './panels/Activity';
 import { Connection } from './panels/Connection';
-import { isSameOriginDefault } from './connection';
+import { runsInBrowser } from './connection';
 
 type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'log' | 'activity' | 'settings' | 'connection';
 
@@ -30,10 +30,8 @@ const TABS: Array<[Tab, string]> = [
 
 export default function App() {
   const [tab, setTab] = useState<Tab>(() =>
-    // Hosted on a static site with no server chosen yet: start on setup.
-    isSameOriginDefault() && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.port !== '8787'
-      ? 'connection'
-      : 'overview',
+    // First visit to the hosted console: start on setup, where the keys go.
+    runsInBrowser() && !localStorage.getItem('usf.setupDone') ? 'connection' : 'overview',
   );
   const [status, setStatus] = useState<Status | null>(null);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
@@ -192,13 +190,13 @@ export default function App() {
 
         {error && (
           <div className="banner bad">
-            Cannot reach the server: {error}
+            {runsInBrowser() ? 'The trading engine reported a problem' : 'Cannot reach the server'}: {error}
             {lastGoodAt && ` Showing data from ${duration(Date.now() - lastGoodAt)} ago.`}
             {tab !== 'connection' && (
               <>
                 {' '}
                 <button className="btn ghost" onClick={() => setTab('connection')}>
-                  {isSameOriginDefault() ? 'Connect to a server' : 'Check connection'}
+                  Open setup
                 </button>
               </>
             )}
@@ -206,7 +204,7 @@ export default function App() {
         )}
         {tab === 'connection' && (
           <Connection
-            onNotice={(m) => { setNotice(m); void refresh(); }}
+            onNotice={(m) => { localStorage.setItem('usf.setupDone', '1'); setNotice(m); void refresh(); }}
             onSaved={() => {
               setError(null);
               setNotice('Connection saved. Reconnecting…');

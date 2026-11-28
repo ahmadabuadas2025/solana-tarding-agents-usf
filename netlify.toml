@@ -1,7 +1,7 @@
-# Netlify hosts the static parts only: the landing page, the system map and
-# the console UI. The trading server (agents, SQLite, wallet, API keys) keeps
-# running on your own machine or VPS; the console connects to it from the
-# "Server connection" tab. No secret is needed, or should be set, here.
+# Netlify hosts the landing page, the system map and the console. On this
+# site the trading engine runs inside the visitor's browser tab (see
+# apps/dashboard/src/engine): keys are entered or uploaded in the console and
+# stay in that browser. No secret is needed, or should be set, here.
 
 [build]
   command = "npm -w @usf/dashboard run build && node scripts/build-netlify.mjs"
@@ -14,6 +14,29 @@
   from = "/app"
   to = "/app/"
   status = 301
+
+# The in-browser engine reads crypto news feeds that do not allow requests
+# from other sites; Netlify fetches them on the page's behalf.
+[[redirects]]
+  from = "/feeds/solana.com/*"
+  to = "https://solana.com/:splat"
+  status = 200
+[[redirects]]
+  from = "/feeds/www.coindesk.com/*"
+  to = "https://www.coindesk.com/:splat"
+  status = 200
+[[redirects]]
+  from = "/feeds/cointelegraph.com/*"
+  to = "https://cointelegraph.com/:splat"
+  status = 200
+[[redirects]]
+  from = "/feeds/decrypt.co/*"
+  to = "https://decrypt.co/:splat"
+  status = 200
+[[redirects]]
+  from = "/feeds/www.theblock.co/*"
+  to = "https://www.theblock.co/:splat"
+  status = 200
 
 # The console is a single-page app.
 [[redirects]]

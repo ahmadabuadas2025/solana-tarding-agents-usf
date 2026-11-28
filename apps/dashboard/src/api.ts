@@ -4,9 +4,27 @@
  * One place that knows how to talk to the server, so a route change is a
  * one-line edit rather than a hunt through components.
  */
-import { apiBase, apiToken } from './connection';
+import { apiBase, apiToken, runsInBrowser } from './connection';
+
+/**
+ * On a static host (Netlify) the trading engine runs inside this page, and
+ * requests go to it in-process. It is loaded only then, so the local console
+ * served by the API server never downloads it.
+ */
+async function engineRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const { startEngine } = await import('virtual:usf-engine');
+  const engine = await startEngine();
+  const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : undefined;
+  const res = await engine.handle(init?.method ?? 'GET', path, body);
+  if (res.status >= 400) {
+    const payload = res.payload as { message?: string } | null;
+    throw new Error(payload?.message ?? `Request failed with ${res.status}`);
+  }
+  return res.payload as T;
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (runsInBrowser()) return engineRequest<T>(path, init);
   // Only declare a JSON body when there actually is one. Fastify rejects a
   // bodyless request that claims content-type: application/json, which is
   // every POST and DELETE that takes no arguments.

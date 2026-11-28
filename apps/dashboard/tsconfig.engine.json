@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "node",
+      "vite/client"
+    ],
+    "noUnusedLocals": false,
+    "noUnusedParameters": false,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "drizzle-orm": [
+        "../server/node_modules/drizzle-orm"
+      ],
+      "drizzle-orm/*": [
+        "../server/node_modules/drizzle-orm/*"
+      ]
+    }
+  },
+  "include": [
+    "src/engine",
+    "src/engine.d.ts"
+  ],
+  "exclude": []
+}

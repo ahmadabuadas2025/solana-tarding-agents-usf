@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type KeyStatus } from '../api';
 import { Card } from '../ui';
+import { runsInBrowser } from '../connection';
 
 /**
  * The server's API keys, typed in or loaded from a `.env` file.
@@ -10,6 +11,11 @@ import { Card } from '../ui';
  * the browser and nothing is ever read back: the server only says which keys
  * are set and whether they came from here or from its own `.env`.
  */
+
+const KNOWN_KEYS = [
+  'HELIUS_API_KEY', 'SOLANA_RPC_URL', 'SOLANA_RPC_API_KEY', 'LUNARCRUSH_API_KEY',
+  'OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'WALLET_PRIVATE_KEY',
+];
 
 const HOST_ONLY = new Set(['PORT', 'DATABASE_URL', 'CORS_ORIGINS', 'API_TOKEN', 'NODE_ENV', 'LOG_LEVEL', 'TRADING_MODE']);
 
@@ -55,7 +61,8 @@ export function KeysCard({ onSaved }: { onSaved: (message: string) => void }) {
 
   const onFile = async (file: File) => {
     const parsed = parseDotenv(await file.text());
-    const known = new Set([...(keys ?? []).map((k) => k.name), 'WALLET_PRIVATE_KEY']);
+    // Fixed list, so a file can be read before any server has answered.
+    const known = new Set<string>([...KNOWN_KEYS, ...(keys ?? []).map((k) => k.name)]);
     const next: Record<string, string> = { ...draft };
     const used: string[] = [];
     const skipped: string[] = [];
@@ -73,7 +80,7 @@ export function KeysCard({ onSaved }: { onSaved: (message: string) => void }) {
     const hostOnly = skipped.filter((k) => HOST_ONLY.has(k));
     setFileNote(
       `Loaded ${used.length} key${used.length === 1 ? '' : 's'} from ${file.name}. Review and press Save.` +
-        (hostOnly.length ? ` Not applied from a browser: ${hostOnly.join(', ')} (set those where the server runs).` : '') +
+        (hostOnly.length ? ` Skipped ${hostOnly.join(', ')}: ${runsInBrowser() ? 'not used by the hosted app' : 'set those where the server runs'}.` : '') +
         (skipped.length > hostOnly.length ? ` Unrecognised: ${skipped.filter((k) => !HOST_ONLY.has(k)).join(', ')}.` : ''),
     );
     if (fileInput.current) fileInput.current.value = '';
@@ -136,14 +143,24 @@ export function KeysCard({ onSaved }: { onSaved: (message: string) => void }) {
       }
     >
       <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
-        Enter the keys the agents need, or upload your <code>.env</code> file. They are sent to your
-        server, stored encrypted, and never shown again. A key saved here overrides the same key in
-        the server's own <code>.env</code>; clear it to go back to that.
+        {runsInBrowser() ? (
+          <>
+            Enter the keys the agents need, or upload your <code>.env</code> file. They stay in this
+            browser and are only sent to the services they belong to (Helius, OpenRouter, and so on).
+            They are never shown again here. Paper trading needs no wallet key.
+          </>
+        ) : (
+          <>
+            Enter the keys the agents need, or upload your <code>.env</code> file. They are sent to your
+            server, stored encrypted, and never shown again. A key saved here overrides the same key in
+            the server's own <code>.env</code>; clear it to go back to that.
+          </>
+        )}
       </p>
       {error && <div className="banner bad" style={{ marginBottom: 12 }}>{error}</div>}
       {fileNote && <div className="banner warn" style={{ marginBottom: 12 }}>{fileNote}</div>}
       {!keys ? (
-        <p className="faint">Connect to a server to manage its keys.</p>
+        <p className="faint">Starting the engine…</p>
       ) : (
         <>
           <div className="grid k2" style={{ gap: 12 }}>
@@ -152,7 +169,7 @@ export function KeysCard({ onSaved }: { onSaved: (message: string) => void }) {
                 <span title={k.hint}>
                   {k.label}{' '}
                   <span className={`tag ${k.source ? 'ok' : ''}`} style={{ marginLeft: 6 }}>
-                    {k.source === 'console' ? 'set here' : k.source === 'env' ? 'from server .env' : 'not set'}
+                    {k.source === 'console' ? 'set' : k.source === 'env' ? 'from server .env' : 'not set'}
                   </span>
                   {k.source === 'console' && (
                     <button

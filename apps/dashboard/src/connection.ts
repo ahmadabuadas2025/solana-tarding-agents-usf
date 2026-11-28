@@ -60,3 +60,16 @@ export function clearConnection(): void {
 export function isSameOriginDefault(): boolean {
   return apiBase() === '/api';
 }
+
+/**
+ * True when the trading engine should run inside this page: the console is
+ * on a static host (anything but the local server) and no remote server has
+ * been configured. `?engine=browser` forces it, for trying it out locally.
+ */
+export function runsInBrowser(): boolean {
+  if (typeof location === 'undefined') return false;
+  if (new URLSearchParams(location.search).get('engine') === 'browser') return true;
+  if (!isSameOriginDefault()) return false;
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  return !local;
+}
