@@ -11,6 +11,7 @@ import { registerConfigRoutes } from './config.js';
 import { registerControlRoutes } from './control.js';
 import { registerActivityRoutes } from './activity.js';
 import { registerWalletRoutes } from './wallet.js';
+import { registerKeyRoutes } from './keys.js';
 
 export async function registerRoutes(server: FastifyInstance, app: App): Promise<void> {
   await server.register(
@@ -43,6 +44,7 @@ export async function registerRoutes(server: FastifyInstance, app: App): Promise
       await registerControlRoutes(api, app);
       await registerActivityRoutes(api, app);
       await registerWalletRoutes(api, app);
+      await registerKeyRoutes(api, app);
     },
     { prefix: '/api' },
   );

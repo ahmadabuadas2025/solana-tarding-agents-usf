@@ -25,11 +25,16 @@ const TABS: Array<[Tab, string]> = [
   ['log', 'Decision log'],
   ['activity', 'Activity'],
   ['settings', 'Settings'],
-  ['connection', 'Server connection'],
+  ['connection', 'Setup & API keys'],
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(() =>
+    // Hosted on a static site with no server chosen yet: start on setup.
+    isSameOriginDefault() && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && location.port !== '8787'
+      ? 'connection'
+      : 'overview',
+  );
   const [status, setStatus] = useState<Status | null>(null);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
   const [positions, setPositions] = useState<PositionRow[]>([]);
@@ -201,6 +206,7 @@ export default function App() {
         )}
         {tab === 'connection' && (
           <Connection
+            onNotice={(m) => { setNotice(m); void refresh(); }}
             onSaved={() => {
               setError(null);
               setNotice('Connection saved. Reconnecting…');

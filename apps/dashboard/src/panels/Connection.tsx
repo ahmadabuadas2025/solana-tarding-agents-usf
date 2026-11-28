@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Card } from '../ui';
+import { KeysCard } from './Keys';
 import { apiBase, apiToken, clearConnection, saveConnection, savedServerUrl } from '../connection';
 
 /**
@@ -7,7 +8,7 @@ import { apiBase, apiToken, clearConnection, saveConnection, savedServerUrl } fr
  * than the API server (Netlify, for example). Locally both fields stay empty
  * and the console talks to its own origin, exactly as before.
  */
-export function Connection({ onSaved }: { onSaved: () => void }) {
+export function Connection({ onSaved, onNotice }: { onSaved: () => void; onNotice: (m: string) => void }) {
   const [url, setUrl] = useState(savedServerUrl());
   const [token, setToken] = useState(apiToken());
   const [reveal, setReveal] = useState(false);
@@ -24,6 +25,7 @@ export function Connection({ onSaved }: { onSaved: () => void }) {
   };
 
   return (
+    <>
     <Card title="Server connection" action={<span className="tag">{apiBase()}</span>}>
       <p className="dim" style={{ marginTop: 0, fontSize: 13 }}>
         This console is only the screen. The agents, the database and your keys live on the USF
@@ -59,5 +61,9 @@ export function Connection({ onSaved }: { onSaved: () => void }) {
         <button className="btn ghost" onClick={reset}>Reset</button>
       </div>
     </Card>
+    <div className="section" />
+    {/* Remounted after a connection change so it reads the new server's keys. */}
+    <KeysCard key={apiBase() + apiToken()} onSaved={onNotice} />
+    </>
   );
 }

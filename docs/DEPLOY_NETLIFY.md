@@ -1,45 +1,57 @@
-# Deploying the console to Netlify
+# Deploying: console on Netlify, server on a container host
 
-Netlify hosts the **static** parts: the landing page (`/`), the system map
-(`/system.html`) and the console UI (`/app/`). The trading server (agents,
-SQLite, wallet, API keys) needs to run all the time and hold state, so it stays
-on your own machine or a VPS. Nothing secret is built into the Netlify site.
+USF has two parts, and they run in different places:
 
-Your local setup does not change. `npm run dev` still serves everything on
-http://127.0.0.1:8787, with no token and no extra configuration.
+| Part | What it is | Where it runs |
+|---|---|---|
+| Console | Landing page, system map, trading console (static files) | Netlify |
+| Server | Agents, database, wallet signing, API keys | A container host with a disk: Railway, Fly.io, Render (paid, with a disk) or a VPS |
 
-## 1. Netlify site
+Netlify only serves static files. It can't run the agents, because they need
+to keep running all the time, keep a database and sign transactions. So the
+console on Netlify shows nothing until it's connected to a running server.
 
-1. In Netlify, choose **Add new site → Import from Git** and pick this repository.
-2. Netlify reads the settings from `netlify.toml`:
-   - Build command: `npm -w @usf/dashboard run build && node scripts/build-netlify.mjs`
-   - Publish directory: `netlify-dist`
-3. Do **not** add API keys or a wallet key as Netlify environment variables. The site doesn't need them.
+Your local setup doesn't change. `npm run dev` still serves everything on
+http://127.0.0.1:8787 from your `.env`, with no token and nothing else to set.
 
-To check the build locally, run `npm -w @usf/dashboard run build && node scripts/build-netlify.mjs`, then `npx http-server netlify-dist`.
+## 1. Netlify (the console)
 
-## 2. Make your server reachable (optional)
+Already set up through `netlify.toml`:
 
-The hosted console shows nothing until it can reach a running USF server. If
-you want that:
+- Build command: `npm -w @usf/dashboard run build && node scripts/build-netlify.mjs`
+- Publish directory: `netlify-dist`
 
-1. Put the server behind HTTPS. A Cloudflare Tunnel, ngrok, or a VPS with Caddy all work.
-2. Add these lines to the server's `.env` (not to Netlify):
-   ```bash
-   CORS_ORIGINS=https://your-site.netlify.app
-   API_TOKEN=<a long random string>   # node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+Don't add any keys to Netlify. The site doesn't need them.
+
+## 2. The server (Docker)
+
+The repo has a `Dockerfile`. On Railway, for example:
+
+1. **New Project → Deploy from GitHub repo**, then pick this repo. Railway finds the `Dockerfile`.
+2. **Add a volume** mounted at `/data`. The database and the encryption key for saved secrets live there. Without a volume, every redeploy starts empty.
+3. **Variables** (only these two are needed on the host):
    ```
-3. Restart the server.
+   API_TOKEN=<a long random string, 16+ characters>
+   CORS_ORIGINS=https://solana-tarding-bot.netlify.app
+   ```
+   To generate a token: `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`
+4. **Networking → Generate domain.** That gives you the server's address, for example `https://usf-server.up.railway.app`.
 
-Without `API_TOKEN`, anyone who finds the URL can control the bot. The server
-logs a warning if `CORS_ORIGINS` is set and the token isn't.
+The container listens on `0.0.0.0`, and it won't start without `API_TOKEN`.
+Without the token, anyone could change the keys or switch to live trading.
 
-## 3. Connect from the browser
+Other hosts work the same way: build the `Dockerfile`, mount a volume at
+`/data`, set the two variables and expose port 8787.
 
-Open `https://your-site.netlify.app/app/` and go to **Server connection**.
-Enter the server URL and the token, then click **Connect**. Both are saved in
-that browser's localStorage only. Use **Reset** to forget them.
+## 3. Connect and add your keys from the browser
 
-API keys stay in the server's `.env`. A wallet private key can be pasted under
-**Settings → Trading wallet**. It travels over HTTPS to your server, where it
-is stored encrypted.
+1. Open https://solana-tarding-bot.netlify.app/app/. It opens on **Setup & API keys**.
+2. Under **Server connection**, enter the server address and the `API_TOKEN`, then click **Connect**. Both are kept in this browser only.
+3. Under **API keys**, type the keys in, or click **Upload .env** to load your `.env` file. Check the values, then click **Save keys**.
+   - The file is read in the browser. Only these keys are sent to your server: Helius, Solana RPC URL, RPC API key, LunarCrush, OpenRouter, OpenRouter model, and the wallet private key.
+   - The server stores them encrypted and never sends them back. The page only shows whether each key is set and where it came from.
+   - `PORT`, `DATABASE_URL`, `CORS_ORIGINS`, `API_TOKEN` and similar settings are ignored when they come from a browser. Set those on the host.
+4. The agents use the new keys from their next run, with no restart needed. The bot runs in paper mode until you click **Go live**, and that needs a wallet key.
+
+A key saved in the console overrides the same key in the server's own `.env`.
+Click **clear** next to it to go back to the `.env` value.

@@ -11,10 +11,18 @@ import { APP_VERSION } from './core/version.js';
  */
 async function main(): Promise<void> {
   const env = getEnv();
+  const loopback = env.HOST === '127.0.0.1' || env.HOST === 'localhost' || env.HOST === '::1';
+  if (!loopback && !env.API_TOKEN) {
+    // Reachable from the network with no token means anyone could change the
+    // keys, the wallet, or switch to live. Refuse rather than warn.
+    throw new Error(
+      `HOST=${env.HOST} exposes the API to the network, so API_TOKEN must be set (16+ characters).`,
+    );
+  }
   const app = buildApp();
   const server = await createServer(app);
 
-  await server.listen({ port: env.PORT, host: '127.0.0.1' });
+  await server.listen({ port: env.PORT, host: env.HOST });
 
   const mode = app.config.effectiveMode().toUpperCase();
   app.logger.info(`USF trading platform v${APP_VERSION} listening on http://127.0.0.1:${env.PORT}`);

@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+.env
+.env.*
+!.env.example
+**/data
+*.db
+*.db-*
+.secret-key
+apps/dashboard/dist
+apps/server/dist
+netlify-dist
+.git
+.playwright-mcp
+coverage

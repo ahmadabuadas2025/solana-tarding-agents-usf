@@ -519,7 +519,7 @@ function WalletsCard({
           placeholder="Wallet address"
           value={address}
           onChange={(e) => { setAddress(e.target.value); setError(''); }}
-          style={{ minWidth: 260 }}
+          style={{ minWidth: 260, flex: 1, width: "auto" }}
         />
         <input
           placeholder="Label (optional)"

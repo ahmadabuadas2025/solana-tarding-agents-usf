@@ -3,6 +3,8 @@ import { ConfigService } from './config/config-service.js';
 import { describeEnv, getEnv } from './config/env.js';
 import { createDb, type DbHandle } from './db/client.js';
 import { applyMigrations } from './db/migrate.js';
+import { RuntimeKeys } from './config/runtime-keys.js';
+import { swappable } from './providers/swappable.js';
 import { createLogger, type Logger } from './observability/logger.js';
 import { DecisionLog } from './observability/decision-log.js';
 import { activityLog, type ActivityLog } from './observability/activity-log.js';
@@ -65,6 +67,9 @@ export interface App {
   copyTrade: CopyTradeAgent;
   walletDiscovery: WalletDiscovery;
   smartMoney: SmartMoneyIndex;
+  runtimeKeys: RuntimeKeys;
+  /** Rebuild every provider from the current keys. */
+  reloadProviders(): void;
   clock: Clock;
   shutdown(): Promise<void>;
 }
@@ -90,7 +95,28 @@ export function buildApp(options: BuildAppOptions = {}): App {
   const log = new DecisionLog(db.db, logger);
   const config = ConfigService.load(db.db);
 
-  const providers: ProviderRegistry = { ...buildProviderRegistry(env), ...options.providers };
+  // API keys saved in the console sit over `.env` (see RuntimeKeys). They
+  // are loaded before the providers are built so the first build uses them.
+  const secrets = new SecretStore(db.db, SecretStore.keyPathFor(databaseUrl));
+  const runtimeKeys = new RuntimeKeys(secrets);
+  runtimeKeys.load();
+
+  // Each provider is a swappable handle, so new keys take effect without a
+  // restart: services keep their handle, the handle gets the new instance.
+  const buildRegistry = (): ProviderRegistry => ({ ...buildProviderRegistry(getEnv()), ...options.providers });
+  const first = buildRegistry();
+  const handles = Object.fromEntries(
+    (Object.keys(first) as Array<keyof ProviderRegistry>).map((role) => [role, swappable(first[role])]),
+  ) as { [K in keyof ProviderRegistry]: ReturnType<typeof swappable<ProviderRegistry[K]>> };
+  const providers = Object.fromEntries(
+    Object.entries(handles).map(([role, handle]) => [role, handle.proxy]),
+  ) as unknown as ProviderRegistry;
+  const reloadProviders = (): void => {
+    const next = buildRegistry();
+    for (const role of Object.keys(handles) as Array<keyof ProviderRegistry>) {
+      (handles[role] as { set(v: unknown): void }).set(next[role]);
+    }
+  };
 
   const repo = new TokenRepository(db.db);
   const market = new MarketService(providers.market, repo, config, log);
@@ -106,7 +132,6 @@ export function buildApp(options: BuildAppOptions = {}): App {
 
   const risk = new RiskManager(db.db, config, portfolio, clock);
 
-  const secrets = new SecretStore(db.db, SecretStore.keyPathFor(databaseUrl));
   const wallet = new WalletService(secrets);
   // A key saved from the dashboard arms live mode without a restart, so the
   // mode check has to ask the wallet rather than only the environment.
@@ -281,7 +306,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
   return {
     db, logger, log, activity: activityLog, config, providers, repo, market, lists, security, scoring,
     portfolio, risk, wallet, walletBalance, execution, liveExecutor, signals, positionsManager,
-    scheduler, agents, copyTrade, walletDiscovery, smartMoney, clock,
+    scheduler, agents, copyTrade, walletDiscovery, smartMoney, runtimeKeys, reloadProviders, clock,
     async shutdown() {
       await scheduler.stop();
       db.close();

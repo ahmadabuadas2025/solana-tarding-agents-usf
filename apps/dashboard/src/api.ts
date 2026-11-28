@@ -60,6 +60,12 @@ export const api = {
   saveWalletKey: (privateKey: string) =>
     request<Wallet>('/wallet/key', { method: 'PUT', body: JSON.stringify({ privateKey }) }),
   removeWalletKey: () => request<Wallet>('/wallet/key', { method: 'DELETE' }),
+  keys: () => request<{ keys: KeyStatus[]; wallet: Wallet }>('/settings/keys'),
+  saveKeys: (values: Record<string, string>) =>
+    request<{
+      saved: string[]; cleared: string[]; walletAddress: string | null; ignored: string[];
+      keys: KeyStatus[]; wallet: Wallet;
+    }>('/settings/keys', { method: 'PUT', body: JSON.stringify({ values }) }),
   closeAll: (reason: string) =>
     request<{ closed: number }>('/control/close-all', { method: 'POST', body: JSON.stringify({ reason }) }),
   runAgent: (id: string) => request<{ ok: boolean; message: string }>(`/agents/${id}/run`, { method: 'POST' }),
@@ -70,6 +76,14 @@ export const api = {
   removeFromList: (list: 'blacklist' | 'whitelist', address: string) =>
     request<unknown>(`/lists/${list}/${address}`, { method: 'DELETE' }),
 };
+
+export interface KeyStatus {
+  name: string;
+  label: string;
+  hint: string;
+  secret: boolean;
+  source: 'console' | 'env' | null;
+}
 
 export type BucketId = 'copy_trading' | 'hot_trading' | 'hidden_gems' | 'low_market_cap';
 export type Allocations = Record<BucketId, number>;
