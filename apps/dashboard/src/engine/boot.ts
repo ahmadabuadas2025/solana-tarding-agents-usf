@@ -112,6 +112,7 @@ async function boot(): Promise<Engine> {
       import('../../../server/src/http/routes/activity'),
       import('../../../server/src/http/routes/wallet'),
       import('../../../server/src/http/routes/keys'),
+      import('../../../server/src/http/routes/review'),
     ]),
   ]);
 

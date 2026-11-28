@@ -118,7 +118,7 @@ export interface TradeExecutor extends Provider {
 
 /** Optional. Used only to phrase a decision in plain language, never to decide one. */
 export interface LlmProvider extends Provider {
-  explain(prompt: string, maxTokens?: number): Promise<string | null>;
+  explain(prompt: string, maxTokens?: number, options?: { system?: string }): Promise<string | null>;
 }
 
 export interface ProviderRegistry {

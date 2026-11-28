@@ -58,6 +58,7 @@ mode is switched on.
 | Small Market Cap | 30 min | Early, low-cap tokens with strict liquidity floors |
 | Social | 15 min | Social and news sentiment, published as a score other agents use. It never trades |
 | Security | each signal | Contract and holder risk rules, a blacklist and a whitelist. A hard gate, not a score |
+| Review | daily | Reads the last 1, 3 or 7 days of closed trades. Explains each strategy, names the biggest win and loss, and auto-tunes stops, targets, entry score and size within fixed limits. Every change can be reverted. It never trades |
 
 Each strategy agent scores candidates with a **weighted engine over 10
 dimensions**: security, liquidity, momentum, volume, smart money, holder

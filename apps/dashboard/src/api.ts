@@ -78,6 +78,10 @@ export const api = {
   saveWalletKey: (privateKey: string) =>
     request<Wallet>('/wallet/key', { method: 'PUT', body: JSON.stringify({ privateKey }) }),
   removeWalletKey: () => request<Wallet>('/wallet/key', { method: 'DELETE' }),
+  reviews: () =>
+    request<{ reports: ReviewReport[]; config: { enabled: boolean; lookbackDays: number; autoApply: boolean; intervalHours: number } }>('/review'),
+  runReview: () => request<ReviewReport>('/review/run', { method: 'POST' }),
+  revertReview: (id: number) => request<ReviewReport>(`/review/${id}/revert`, { method: 'POST' }),
   keys: () => request<{ keys: KeyStatus[]; wallet: Wallet }>('/settings/keys'),
   saveKeys: (values: Record<string, string>) =>
     request<{
@@ -94,6 +98,42 @@ export const api = {
   removeFromList: (list: 'blacklist' | 'whitelist', address: string) =>
     request<unknown>(`/lists/${list}/${address}`, { method: 'DELETE' }),
 };
+
+export interface ReviewTrade {
+  positionId: number;
+  agent: string;
+  symbol: string;
+  pnlUsd: number;
+  pnlPct: number | null;
+  heldHours: number | null;
+  exit: string;
+  reason: string;
+  afterExitPct: number | null;
+}
+
+export interface ReviewReport {
+  id: number;
+  createdAt: number;
+  lookbackDays: number;
+  trigger: string;
+  explanation: string;
+  summary: {
+    window: { from: number; to: number; days: number };
+    totals: { trades: number; wins: number; losses: number; winRate: number; pnlUsd: number };
+    agents: Array<{
+      agent: string; trades: number; wins: number; losses: number; winRate: number; pnlUsd: number;
+      avgWinUsd: number; avgLossUsd: number; exits: Record<string, number>;
+      stopOuts: number; stopRecovered: number; takeProfits: number; takeProfitRanOn: number;
+    }>;
+    best: ReviewTrade | null;
+    worst: ReviewTrade | null;
+    notes: string[];
+  };
+  changes: Array<{
+    path: Array<string | number>; label: string; agent: string; from: number; to: number;
+    reason: string; status: 'applied' | 'proposed' | 'skipped' | 'reverted'; skipReason?: string;
+  }>;
+}
 
 export interface KeyStatus {
   name: string;

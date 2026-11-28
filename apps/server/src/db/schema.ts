@@ -406,3 +406,20 @@ export type DbTrade = typeof trades.$inferSelect;
 export type DbBucket = typeof portfolioBuckets.$inferSelect;
 export type DbAgentRun = typeof agentRuns.$inferSelect;
 export type DbSystemEvent = typeof systemEvents.$inferSelect;
+
+/** Daily review agent reports: the analysis, the setting changes, the explanation. */
+export const reviewReports = sqliteTable(
+  'review_reports',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    createdAt: integer('created_at').notNull().default(now),
+    lookbackDays: integer('lookback_days').notNull(),
+    trigger: text('trigger').notNull().default('schedule'),
+    summary: text('summary', { mode: 'json' }).$type<Record<string, unknown>>().notNull(),
+    changes: text('changes', { mode: 'json' }).$type<Array<Record<string, unknown>>>().notNull(),
+    explanation: text('explanation').notNull(),
+  },
+  (t) => ({
+    createdIdx: index('idx_review_reports_created').on(t.createdAt),
+  }),
+);

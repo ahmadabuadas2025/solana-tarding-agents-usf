@@ -186,3 +186,31 @@ share of our position that the followed wallet has sold since we copied it.
 | `breakEvenAfterFirstStep` | `true` | Once profit has been taken, close the rest if the price falls back to entry |
 | `trailingStopPct` / `trailingActivatePct` | `30` / `40` | Trail the rest 30% below its high, once the high is at least +40% |
 | `staleAfterHours` / `staleMinGainPct` | `72` / `10` | Sell a gem that hasn't gained 10% after 72h, to free the cash |
+
+## `review`: the daily review agent
+
+Every `intervalHours` it reads the closed trades of the last `lookbackDays`
+(1, 3 or 7). It finds the biggest win and the biggest loss, and explains each
+strategy. With `autoApply` on, it also adjusts a short list of settings. The
+numbers are computed in code; the language model only writes the explanation.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Run on a schedule |
+| `intervalHours` | `24` | How often a review runs |
+| `lookbackDays` | `1` | How much history each review reads: 1, 3 or 7 days |
+| `autoApply` | `true` | Apply the changes. When off, they're only proposed |
+| `minClosedTrades` | `4` | A strategy with fewer exits in the window is explained but not tuned |
+| `maxStepPct` | `20` | The largest change one review may make to a value |
+
+What it can change, and only within fixed limits:
+- the global stop and take profit (Hot Trade and Small Market Cap)
+- Hidden Gem's stop and first profit step
+- Copy Trade's safety stop and minimum trader score
+- each strategy's minimum score and maximum trade size
+
+It never changes live/paper mode, the wallet, the kill switch, or the
+per-trade and daily loss limits. Stops always stay below the per-trade loss
+limit. After a review changes a setting, later reviews leave that setting
+alone for one full window. Every change is recorded and can be reverted from
+the Daily review tab.

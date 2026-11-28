@@ -5,6 +5,7 @@ import { createDb, type DbHandle } from './db/client.js';
 import { applyMigrations } from './db/migrate.js';
 import { RuntimeKeys } from './config/runtime-keys.js';
 import { swappable } from './providers/swappable.js';
+import { ReviewAgent } from './review/review-agent.js';
 import { createLogger, type Logger } from './observability/logger.js';
 import { DecisionLog } from './observability/decision-log.js';
 import { activityLog, type ActivityLog } from './observability/activity-log.js';
@@ -68,6 +69,7 @@ export interface App {
   walletDiscovery: WalletDiscovery;
   smartMoney: SmartMoneyIndex;
   runtimeKeys: RuntimeKeys;
+  review: ReviewAgent;
   /** Rebuild every provider from the current keys. */
   reloadProviders(): void;
   clock: Clock;
@@ -244,6 +246,19 @@ export function buildApp(options: BuildAppOptions = {}): App {
     },
   });
 
+  // The review agent: checked hourly, runs when a review is owed, so a
+  // restart (or a closed browser tab) never skips or repeats one.
+  const review = new ReviewAgent(db.db, config, providers.llm, log, clock);
+  scheduler.register({
+    name: 'daily_review',
+    intervalMs: () => 60 * 60 * 1000,
+    enabled: () => review.isEnabled(),
+    runOnStart: true,
+    run: async () => {
+      if (review.isDue()) await review.run('schedule');
+    },
+  });
+
   // Housekeeping, so a long paper run does not grow without bound.
   scheduler.register({
     name: 'housekeeping',
@@ -306,7 +321,7 @@ export function buildApp(options: BuildAppOptions = {}): App {
   return {
     db, logger, log, activity: activityLog, config, providers, repo, market, lists, security, scoring,
     portfolio, risk, wallet, walletBalance, execution, liveExecutor, signals, positionsManager,
-    scheduler, agents, copyTrade, walletDiscovery, smartMoney, runtimeKeys, reloadProviders, clock,
+    scheduler, agents, copyTrade, walletDiscovery, smartMoney, runtimeKeys, review, reloadProviders, clock,
     async shutdown() {
       await scheduler.stop();
       db.close();

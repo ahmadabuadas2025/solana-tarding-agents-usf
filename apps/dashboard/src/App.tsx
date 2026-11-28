@@ -13,15 +13,17 @@ import { DecisionLog } from './panels/DecisionLog';
 import { Settings } from './panels/Settings';
 import { Activity } from './panels/Activity';
 import { Connection } from './panels/Connection';
+import { Review } from './panels/Review';
 import { runsInBrowser } from './connection';
 
-type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'log' | 'activity' | 'settings' | 'connection';
+type Tab = 'overview' | 'agents' | 'scanner' | 'trades' | 'review' | 'log' | 'activity' | 'settings' | 'connection';
 
 const TABS: Array<[Tab, string]> = [
   ['overview', 'Overview'],
   ['agents', 'Agents'],
   ['scanner', 'Token scanner'],
   ['trades', 'Trade history'],
+  ['review', 'Daily review'],
   ['log', 'Decision log'],
   ['activity', 'Activity'],
   ['settings', 'Settings'],
@@ -260,6 +262,7 @@ export default function App() {
           />
         )}
         {tab === 'trades' && <Trades trades={trades} />}
+        {tab === 'review' && <Review onNotice={(m) => { setNotice(m); void refresh(); }} />}
         {tab === 'log' && <DecisionLog events={events} />}
         {tab === 'activity' && (
           <Activity data={activity} onClear={() => act(() => api.clearActivity(), 'Feed cleared.')} />

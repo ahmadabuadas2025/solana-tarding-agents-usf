@@ -1,4 +1,4 @@
-import { DEFAULT_AUTO_DISCOVERY, DEFAULT_COPY_EXITS, DEFAULT_GEM_EXITS, type ScoringWeights, type TradingConfig } from './schema.js';
+import { DEFAULT_AUTO_DISCOVERY, DEFAULT_COPY_EXITS, DEFAULT_GEM_EXITS, DEFAULT_REVIEW, type ScoringWeights, type TradingConfig } from './schema.js';
 
 /** The house weights from the brief. Every agent starts here and may deviate. */
 export const DEFAULT_WEIGHTS: ScoringWeights = {
@@ -230,6 +230,7 @@ export const DEFAULT_CONFIG: TradingConfig = {
     blacklist: [],
     whitelist: [],
   },
+  review: DEFAULT_REVIEW,
   discovery: {
     maxTokensPerScan: 180,
     // Each term is a separate provider search, so this widens the funnel

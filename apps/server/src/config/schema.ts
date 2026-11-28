@@ -162,6 +162,23 @@ export const DEFAULT_GEM_EXITS = {
   staleMinGainPct: 10,
 };
 
+/**
+ * The daily review agent. It reads the closed trades of the last
+ * `lookbackDays`, explains them, and nudges a short list of settings within
+ * fixed bounds. It never trades and never touches mode, wallet, kill switch
+ * or the loss limits.
+ */
+export const DEFAULT_REVIEW = {
+  enabled: true,
+  intervalHours: 24,
+  lookbackDays: 1 as 1 | 3 | 7,
+  autoApply: true,
+  /** An agent with fewer closed trades than this in the window is explained but not tuned. */
+  minClosedTrades: 4,
+  /** Largest move one review may make to a value, as a percentage of it. */
+  maxStepPct: 20,
+};
+
 export const DEFAULT_AUTO_DISCOVERY = {
   enabled: true,
   intervalHours: 24,
@@ -376,6 +393,16 @@ export const tradingConfigSchema = z
       small_market_cap: smallCapAgentSchema,
       social: socialAgentSchema,
     }),
+    review: z
+      .object({
+        enabled: z.boolean(),
+        intervalHours: z.number().min(1).max(24 * 7),
+        lookbackDays: z.union([z.literal(1), z.literal(3), z.literal(7)]),
+        autoApply: z.boolean(),
+        minClosedTrades: z.number().int().min(1).max(100),
+        maxStepPct: z.number().min(1).max(50),
+      })
+      .default(DEFAULT_REVIEW),
     lists: z.object({
       blacklist: z.array(z.string()),
       whitelist: z.array(z.string()),

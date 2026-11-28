@@ -53,7 +53,7 @@ const envSchema = z.object({
 
   LUNARCRUSH_API_KEY: z.string().optional(),
   OPENROUTER_API_KEY: z.string().optional(),
-  OPENROUTER_MODEL: z.string().default('meta-llama/llama-3.3-70b-instruct:free'),
+  OPENROUTER_MODEL: z.string().default('google/gemma-4-31b-it:free'),
 
   CORS_ORIGINS: z.string().optional(),
 
